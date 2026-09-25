@@ -26,11 +26,15 @@ struct FInvSlotView
 };
 
 constexpr int32 Columns = 4;
-constexpr float Cell = 56.0f;
-constexpr float Gap = 8.0f;
-constexpr float PanelPad = 16.0f;
-constexpr float TitleH = 36.0f;
-constexpr float CloseSize = 22.0f;
+constexpr float Cell = 80.0f;
+constexpr float Gap = 10.0f;
+constexpr float PanelPad = 18.0f;
+constexpr float TitleH = 40.0f;
+constexpr float CloseSize = 26.0f;
+/** Иконка с запасом снизу под подпись. */
+constexpr float IconSize = 52.0f;
+constexpr float IconPadX = (Cell - IconSize) * 0.5f;
+constexpr float IconPadY = 6.0f;
 
 FVector2D PanelSize(const int32 SlotCount)
 {
@@ -73,7 +77,7 @@ public:
 				IconBrushes[Index].DrawAs = ESlateBrushDrawType::Image;
 				IconBrushes[Index].TintColor = FSlateColor(FLinearColor::White);
 				IconBrushes[Index].SetResourceObject(Icon);
-				IconBrushes[Index].ImageSize = FVector2f(40.0f, 40.0f);
+				IconBrushes[Index].ImageSize = FVector2f(CrewInventoryPrivate::IconSize, CrewInventoryPrivate::IconSize);
 			}
 		}
 		Invalidate(EInvalidateWidget::Paint | EInvalidateWidget::Layout);
@@ -248,7 +252,7 @@ public:
 		const FVector2D Size = PanelSize(Slots.Num());
 		const FVector2D PanelPos = FVector2D::ZeroVector;
 
-		static const FSlateRoundedBoxBrush RoundBrush(FLinearColor::White, 4.0f, FVector2f(64.0f, 64.0f));
+		static const FSlateRoundedBoxBrush RoundBrush(FLinearColor::White, 6.0f, FVector2f(96.0f, 96.0f));
 
 		FSlateDrawElement::MakeBox(
 			OutDrawElements,
@@ -268,9 +272,9 @@ public:
 			ESlateDrawEffect::None,
 			FLinearColor(0.55f, 0.72f, 0.95f, 0.85f));
 
-		FSlateFontInfo TitleFont = FCoreStyle::GetDefaultFontStyle("Bold", 13);
-		FSlateFontInfo NameFont = FCoreStyle::GetDefaultFontStyle("Bold", 10);
-		FSlateFontInfo CloseFont = FCoreStyle::GetDefaultFontStyle("Bold", 14);
+		FSlateFontInfo TitleFont = FCoreStyle::GetDefaultFontStyle("Bold", 15);
+		FSlateFontInfo NameFont = FCoreStyle::GetDefaultFontStyle("Bold", 11);
+		FSlateFontInfo CloseFont = FCoreStyle::GetDefaultFontStyle("Bold", 16);
 		TitleFont.OutlineSettings = FFontOutlineSettings(1, FLinearColor(0.0f, 0.0f, 0.0f, 0.9f));
 		NameFont.OutlineSettings = FFontOutlineSettings(1, FLinearColor(0.0f, 0.0f, 0.0f, 0.95f));
 		const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
@@ -360,8 +364,8 @@ public:
 					OutDrawElements,
 					LayerId + 3,
 					AllottedGeometry.ToPaintGeometry(
-						FVector2f(36.0f, 36.0f),
-						FSlateLayoutTransform(FVector2f(Pos.X + 10.0f, Pos.Y + 6.0f))),
+						FVector2f(IconSize, IconSize),
+						FSlateLayoutTransform(FVector2f(Pos.X + IconPadX, Pos.Y + IconPadY))),
 					&IconBrushes[Index],
 					ESlateDrawEffect::None,
 					FLinearColor::White);

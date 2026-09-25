@@ -30,7 +30,8 @@ public class SpaceshipCrew : ModuleRules
 			"ApplicationCore",
 			"AssetRegistry",
 			"Json",
-			"JsonUtilities"
+			"JsonUtilities",
+			"Niagara"
 		});
 
 		if (Target.Type == TargetType.Editor)

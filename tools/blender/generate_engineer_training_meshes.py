@@ -110,18 +110,256 @@ def build_energy_console() -> Path:
 	return _export_fbx(joined, "SM_EnergyConsole.fbx")
 
 
+def _cylinder(
+	name: str,
+	radius: float,
+	depth: float,
+	location: tuple[float, float, float],
+	rotation_euler: tuple[float, float, float] = (0.0, 0.0, 0.0),
+	vertices: int = 16,
+) -> bpy.types.Object:
+	bpy.ops.mesh.primitive_cylinder_add(
+		vertices=vertices,
+		radius=radius,
+		depth=depth,
+		location=location,
+		rotation=rotation_euler,
+	)
+	obj = bpy.context.active_object
+	obj.name = name
+	_apply_all(obj)
+	return obj
+
+
+def _cone(
+	name: str,
+	radius1: float,
+	radius2: float,
+	depth: float,
+	location: tuple[float, float, float],
+	rotation_euler: tuple[float, float, float] = (0.0, 0.0, 0.0),
+	vertices: int = 16,
+) -> bpy.types.Object:
+	bpy.ops.mesh.primitive_cone_add(
+		vertices=vertices,
+		radius1=radius1,
+		radius2=radius2,
+		depth=depth,
+		location=location,
+		rotation=rotation_euler,
+	)
+	obj = bpy.context.active_object
+	obj.name = name
+	_apply_all(obj)
+	return obj
+
+
+def _mat(name: str, color: tuple[float, float, float, float], metallic: float = 0.0, rough: float = 0.5, emit: float = 0.0) -> bpy.types.Material:
+	mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+	mat.use_nodes = True
+	bsdf = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+	bsdf.inputs["Base Color"].default_value = color
+	bsdf.inputs["Metallic"].default_value = metallic
+	bsdf.inputs["Roughness"].default_value = rough
+	emit_key = "Emission Color" if "Emission Color" in bsdf.inputs else "Emission"
+	if emit_key in bsdf.inputs:
+		bsdf.inputs[emit_key].default_value = (color[0], color[1], color[2], 1.0)
+	if "Emission Strength" in bsdf.inputs:
+		bsdf.inputs["Emission Strength"].default_value = emit
+	mat.diffuse_color = color
+	return mat
+
+
+def _assign_mat(obj: bpy.types.Object, mat: bpy.types.Material) -> None:
+	if obj.data.materials:
+		obj.data.materials[0] = mat
+	else:
+		obj.data.materials.append(mat)
+
+
+def _cyl_from_to(
+	name: str,
+	radius: float,
+	start: tuple[float, float, float],
+	end: tuple[float, float, float],
+	vertices: int = 16,
+) -> bpy.types.Object:
+	"""Cylinder whose ends sit on start/end (axis along segment)."""
+	sx, sy, sz = start
+	ex, ey, ez = end
+	dx, dy, dz = ex - sx, ey - sy, ez - sz
+	length = math.sqrt(dx * dx + dy * dy + dz * dz)
+	if length < 1.0e-4:
+		length = 1.0
+		dx, dy, dz = 0.0, 0.0, 1.0
+	cx, cy, cz = (sx + ex) * 0.5, (sy + ey) * 0.5, (sz + ez) * 0.5
+	# Default cylinder axis = +Z. Rotate Z → direction.
+	direction = (dx / length, dy / length, dz / length)
+	# Track quat: local +Z to direction.
+	from mathutils import Vector, Matrix
+
+	z_axis = Vector((0.0, 0.0, 1.0))
+	target = Vector(direction)
+	quat = z_axis.rotation_difference(target)
+	euler = quat.to_euler("XYZ")
+	bpy.ops.mesh.primitive_cylinder_add(
+		vertices=vertices,
+		radius=radius,
+		depth=length,
+		location=(cx, cy, cz),
+		rotation=(euler.x, euler.y, euler.z),
+	)
+	obj = bpy.context.active_object
+	obj.name = name
+	_apply_all(obj)
+	return obj
+
+
+def _cone_from_to(
+	name: str,
+	radius1: float,
+	radius2: float,
+	start: tuple[float, float, float],
+	end: tuple[float, float, float],
+	vertices: int = 16,
+) -> bpy.types.Object:
+	"""Cone: wide at start, narrow at end."""
+	sx, sy, sz = start
+	ex, ey, ez = end
+	dx, dy, dz = ex - sx, ey - sy, ez - sz
+	length = math.sqrt(dx * dx + dy * dy + dz * dz)
+	if length < 1.0e-4:
+		length = 1.0
+		dx, dy, dz = 0.0, 0.0, 1.0
+	cx, cy, cz = (sx + ex) * 0.5, (sy + ey) * 0.5, (sz + ez) * 0.5
+	from mathutils import Vector
+
+	z_axis = Vector((0.0, 0.0, 1.0))
+	target = Vector((dx / length, dy / length, dz / length))
+	euler = z_axis.rotation_difference(target).to_euler("XYZ")
+	bpy.ops.mesh.primitive_cone_add(
+		vertices=vertices,
+		radius1=radius1,
+		radius2=radius2,
+		depth=length,
+		location=(cx, cy, cz),
+		rotation=(euler.x, euler.y, euler.z),
+	)
+	obj = bpy.context.active_object
+	obj.name = name
+	_apply_all(obj)
+	return obj
+
+
 def build_repair_torch() -> Path:
-	"""Ручная горелка: рукоять + сопло."""
+	"""Handheld plasma cutter as one solid join — overlapping segments, no air gaps."""
 	_clear_scene()
 	_ensure_unit_cm()
-	handle = _box("Torch_Handle", (4.0, 4.0, 28.0), (0.0, 0.0, 14.0))
-	nozzle = _box("Torch_Nozzle", (6.0, 6.0, 10.0), (0.0, 0.0, 33.0))
-	tip = _box("Torch_Tip", (2.0, 2.0, 8.0), (0.0, 0.0, 42.0))
-	joined = _join([handle, nozzle, tip], "SM_RepairTorch")
-	min_z = min((v.co.z for v in joined.data.vertices), default=0.0)
+
+	mat_metal = _mat("M_Torch_Metal", (0.45, 0.48, 0.52, 1.0), metallic=0.85, rough=0.35)
+	mat_dark = _mat("M_Torch_Dark", (0.08, 0.09, 0.11, 1.0), metallic=0.4, rough=0.55)
+	mat_accent = _mat("M_Torch_Accent", (0.15, 0.55, 0.75, 1.0), metallic=0.2, rough=0.4)
+	mat_tip = _mat("M_Torch_Tip", (0.4, 0.85, 1.0, 1.0), metallic=0.0, rough=0.25, emit=4.0)
+
+	# Vertical stack (Z up). Each joint overlaps ~2 cm so islands don't float.
+	# Grip 0..26, body 24..36, collar 34..38, then gooseneck continuous to tip.
+	grip = _cyl_from_to("Torch_Grip", 2.2, (0.0, 0.0, 0.0), (0.0, 0.0, 26.0), vertices=18)
+	_assign_mat(grip, mat_metal)
+	flange = _cyl_from_to("Torch_Flange", 2.9, (0.0, 0.0, 0.0), (0.0, 0.0, 3.0), vertices=16)
+	_assign_mat(flange, mat_dark)
+	trigger = _box("Torch_Trigger", (1.8, 3.2, 5.0), (0.0, -2.6, 12.0))
+	_assign_mat(trigger, mat_dark)
+	# Guard plate fused into grip (overlaps trigger).
+	guard = _box("Torch_Guard", (3.4, 1.4, 9.0), (0.0, -3.8, 12.5))
+	_assign_mat(guard, mat_metal)
+
+	# Fuel bottle fused to grip (+Y).
+	bottle = _cyl_from_to("Torch_Bottle", 3.0, (0.0, 5.2, 4.0), (0.0, 5.2, 20.0), vertices=16)
+	_assign_mat(bottle, mat_dark)
+	# Bridge grip ↔ bottle (no gap).
+	bridge = _box("Torch_Bridge", (2.4, 4.0, 6.0), (0.0, 2.6, 12.0))
+	_assign_mat(bridge, mat_dark)
+	cap = _cyl_from_to("Torch_Cap", 2.2, (0.0, 5.2, 18.5), (0.0, 5.2, 22.0), vertices=12)
+	_assign_mat(cap, mat_accent)
+	# Hose: bottle cap → body (overlapping both ends).
+	hose = _cyl_from_to("Torch_Hose", 0.8, (0.0, 5.2, 21.0), (0.0, 1.0, 28.0), vertices=10)
+	_assign_mat(hose, mat_dark)
+
+	body = _cyl_from_to("Torch_Body", 3.0, (0.0, 0.0, 24.0), (0.0, 0.0, 36.0), vertices=16)
+	_assign_mat(body, mat_dark)
+	collar = _cyl_from_to("Torch_Collar", 3.5, (0.0, 0.0, 34.5), (0.0, 0.0, 38.0), vertices=16)
+	_assign_mat(collar, mat_accent)
+
+	# Continuous gooseneck: three overlapping segments bending toward -Y.
+	# Collar top (0,0,38) → mid → tip. Overlap 2 cm at each joint.
+	neck = _cyl_from_to("Torch_Neck", 1.9, (0.0, 0.0, 36.5), (0.0, -3.5, 44.0), vertices=14)
+	_assign_mat(neck, mat_metal)
+	nozzle = _cone_from_to("Torch_Nozzle", 2.2, 0.9, (0.0, -2.8, 42.5), (0.0, -6.0, 49.0), vertices=14)
+	_assign_mat(nozzle, mat_dark)
+	tip = _cyl_from_to("Torch_Tip", 0.7, (0.0, -5.5, 48.0), (0.0, -7.2, 52.5), vertices=12)
+	_assign_mat(tip, mat_tip)
+
+	parts = [
+		grip,
+		flange,
+		trigger,
+		guard,
+		bottle,
+		bridge,
+		cap,
+		hose,
+		body,
+		collar,
+		neck,
+		nozzle,
+		tip,
+	]
+	joined = _join(parts, "SM_RepairTorch")
+
+	bb_world = [joined.matrix_world @ v.co for v in joined.data.vertices]
+	min_z = min(p.z for p in bb_world)
 	joined.location.z -= min_z
 	_apply_all(joined)
-	return _export_fbx(joined, "SM_RepairTorch.fbx")
+
+	# Origin at grip mid (~13 cm) for hand_r.
+	bpy.context.scene.cursor.location = (0.0, 0.0, 13.0)
+	bpy.ops.object.select_all(action="DESELECT")
+	joined.select_set(True)
+	bpy.context.view_layer.objects.active = joined
+	bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
+	joined.location = (0.0, 0.0, 0.0)
+	_apply_all(joined)
+
+	verts = [joined.matrix_world @ v.co for v in joined.data.vertices]
+	tip_pt = max(verts, key=lambda p: p.z - 0.2 * p.y)
+	# Flame slightly past tip along gooseneck (-Y, +Z).
+	flame_loc = (float(tip_pt.x), float(tip_pt.y) - 0.8, float(tip_pt.z) + 1.2)
+
+	flame = bpy.data.objects.new("FX_Flame", None)
+	flame.empty_display_type = "SPHERE"
+	flame.empty_display_size = 1.5
+	bpy.context.collection.objects.link(flame)
+	flame.parent = joined
+	flame.location = flame_loc
+	joined["EffectAnchorLocal"] = flame_loc
+
+	fbx_path = EXPORT_DIR / "SM_RepairTorch.fbx"
+	EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+	bpy.ops.object.select_all(action="DESELECT")
+	joined.select_set(True)
+	flame.select_set(True)
+	bpy.context.view_layer.objects.active = joined
+	bpy.ops.export_scene.fbx(
+		filepath=str(fbx_path),
+		use_selection=True,
+		apply_unit_scale=True,
+		apply_scale_options="FBX_SCALE_NONE",
+		axis_forward="-Y",
+		axis_up="Z",
+		mesh_smooth_type="FACE",
+		object_types={"MESH", "EMPTY"},
+	)
+	return fbx_path
 
 
 def build_panel(name: str, cracked: bool) -> Path:

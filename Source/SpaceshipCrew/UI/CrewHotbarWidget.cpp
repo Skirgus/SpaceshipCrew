@@ -26,8 +26,10 @@ struct FHotbarSlotView
 	bool bFilled = false;
 };
 
-constexpr float Cell = 56.0f;
-constexpr float Gap = 8.0f;
+constexpr float Cell = 80.0f;
+constexpr float Gap = 10.0f;
+constexpr float IconSize = 64.0f;
+constexpr float IconPad = (Cell - IconSize) * 0.5f;
 } // namespace
 
 class SCrewHotbarPanel : public SLeafWidget
@@ -59,7 +61,7 @@ public:
 				IconBrushes[Index].DrawAs = ESlateBrushDrawType::Image;
 				IconBrushes[Index].TintColor = FSlateColor(FLinearColor::White);
 				IconBrushes[Index].SetResourceObject(Icon);
-				IconBrushes[Index].ImageSize = FVector2f(36.0f, 36.0f);
+				IconBrushes[Index].ImageSize = FVector2f(CrewHotbarPrivate::IconSize, CrewHotbarPrivate::IconSize);
 			}
 		}
 		Invalidate(EInvalidateWidget::Paint | EInvalidateWidget::Layout);
@@ -176,10 +178,10 @@ public:
 			return LayerId;
 		}
 
-		static const FSlateRoundedBoxBrush RoundBrush(FLinearColor::White, 4.0f, FVector2f(64.0f, 64.0f));
+		static const FSlateRoundedBoxBrush RoundBrush(FLinearColor::White, 6.0f, FVector2f(96.0f, 96.0f));
 
-		FSlateFontInfo KeyFont = FCoreStyle::GetDefaultFontStyle("Bold", 11);
-		FSlateFontInfo NameFont = FCoreStyle::GetDefaultFontStyle("Bold", 9);
+		FSlateFontInfo KeyFont = FCoreStyle::GetDefaultFontStyle("Bold", 13);
+		FSlateFontInfo NameFont = FCoreStyle::GetDefaultFontStyle("Bold", 11);
 		KeyFont.OutlineSettings = FFontOutlineSettings(1, FLinearColor(0.0f, 0.0f, 0.0f, 0.95f));
 		NameFont.OutlineSettings = FFontOutlineSettings(1, FLinearColor(0.0f, 0.0f, 0.0f, 0.95f));
 		const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
@@ -222,8 +224,8 @@ public:
 					OutDrawElements,
 					LayerId + 2,
 					AllottedGeometry.ToPaintGeometry(
-						FVector2f(32.0f, 32.0f),
-						FSlateLayoutTransform(FVector2f(Pos.X + 12.0f, Pos.Y + 8.0f))),
+						FVector2f(IconSize, IconSize),
+						FSlateLayoutTransform(FVector2f(Pos.X + IconPad, Pos.Y + IconPad))),
 					&IconBrushes[Index],
 					ESlateDrawEffect::None,
 					FLinearColor::White);

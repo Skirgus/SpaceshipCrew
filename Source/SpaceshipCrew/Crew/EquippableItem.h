@@ -8,6 +8,9 @@
 class APawn;
 class UAnimMontage;
 class UBoxComponent;
+class UNiagaraComponent;
+class UNiagaraSystem;
+class UPointLightComponent;
 class UPrimitiveComponent;
 class USceneComponent;
 class USkeletalMeshComponent;
@@ -84,6 +87,10 @@ public:
 	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Item")
 	void OnSecondaryUse(APawn* User);
 
+	/** Остановить монтаж на персонаже (например grip при unequip). */
+	UFUNCTION(BlueprintCallable, Category = "Item|Animation")
+	void StopCharacterMontage(APawn* User, UAnimMontage* Montage) const;
+
 	/** Имя на белой плашке подсказки. Пусто — на плашке только действие. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item")
 	FText DisplayName;
@@ -108,21 +115,49 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Animation")
 	TObjectPtr<UAnimMontage> CharacterUseMontage;
 
-	/** Сокет скелета персонажа для аттача в руках. */
+	/** Niagara на EffectAnchor при PrimaryUse. Пусто — без VFX. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|VFX")
+	TObjectPtr<UNiagaraSystem> PrimaryUseVFX;
+
+	/** Сколько секунд держать PrimaryUseVFX после активации. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|VFX", meta = (ClampMin = "0.05"))
+	float PrimaryUseVFXDuration = 1.2f;
+
+	/** Кость/сокет для аттача. Manny: grip_r = центр ладони (logical); hand_r = запястье. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item")
-	FName HandSocketName = FName(TEXT("hand_r"));
+	FName HandSocketName = FName(TEXT("grip_r"));
 
 	/** Если false — ПКМ ничего не делает. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item")
 	bool bSupportsSecondaryAction = false;
 
+	/** Доп. смещение после аттача к HandSocketName (обычно Zero для grip_r). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item")
 	FVector HeldRelativeLocation = FVector::ZeroVector;
 
+	/** Поворот в руках (idle / grip montage). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item")
-	FRotator HeldRelativeRotation = FRotator::ZeroRotator;
+	FRotator HeldRelativeRotation = FRotator(0.0f, 90.0f, 0.0f);
+
+	/** Поворот во время PrimaryUse (ADS). Verified: (0,90,+90)=tip вперёд; (0,90,-90)=в голову; Pitch±90=вбок. docs/REPAIR_TORCH_HAND_ORIENT_RU.md */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item")
+	FRotator UseRelativeRotation = FRotator(0.0f, 90.0f, 90.0f);
 
 protected:
+	/**
+	 * Резолв точки хвата. grip_r / palm_r — не кость скелета, а центр ладони
+	 * (hand_r → middle_01_r), т.к. у Manny нет bone «palm».
+	 */
+	static FName ResolveHandAttachSocket(
+		USkeletalMeshComponent* Mesh,
+		FName RequestedSocket,
+		FVector& OutSocketLocalLocation);
+
+	/** Применить location + Held/Use rotation (после аттача к руке). */
+	void ApplyHeldOrient(bool bUsePose);
+
+	/** grip_r local offset, запомненный в AttachToCharacterHand. */
+	FVector CachedGripLocalOffset = FVector::ZeroVector;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Item")
 	TObjectPtr<USceneComponent> SceneRoot;
 
@@ -138,14 +173,39 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Item")
 	TObjectPtr<USceneComponent> PromptAnchor;
 
+	/** Точка аттача PrimaryUseVFX (tip горелки и т.п.). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Item|VFX")
+	TObjectPtr<USceneComponent> EffectAnchor;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Item|VFX")
+	TObjectPtr<UNiagaraComponent> UseVFXComponent;
+
+	/** Подсветка tip при PrimaryUse (плазма), даже если Niagara пустой. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Item|VFX")
+	TObjectPtr<UPointLightComponent> UseLightComponent;
+
+	/** Опциональный меш факела (конус), виден только во время PrimaryUse. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Item|VFX")
+	TObjectPtr<UStaticMeshComponent> UseFlameMesh;
+
 	void ShowHeldUI(APawn* User);
 	void HideHeldUI();
 	void PlayCharacterMontage(APawn* User, UAnimMontage* Montage) const;
+	void ActivatePrimaryUseVFX();
+	void DeactivatePrimaryUseVFX();
+	void RestoreEquipMontageAfterUse();
 	void EnableWorldPhysics();
 	void DisableWorldPhysics();
 
 	UPROPERTY(Transient)
 	TObjectPtr<UUserWidget> ActiveHeldWidget;
+
+	FTimerHandle PrimaryUseVFXTimerHandle;
+	FTimerHandle RestoreEquipMontageTimerHandle;
+
+	/** Pawn, которому вернём CharacterEquipMontage после PrimaryUse. */
+	UPROPERTY(Transient)
+	TWeakObjectPtr<APawn> EquipMontageUser;
 
 	/** true пока лежит в мире как пикап; false после подбора / для held-визуала. */
 	UPROPERTY(Transient)
