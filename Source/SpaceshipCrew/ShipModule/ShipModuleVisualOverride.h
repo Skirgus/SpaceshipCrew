@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 #include "GameFramework/Actor.h"
+#include "ModuleDoor.h"
 #include "UsableEquipment.h"
 #include "ShipModuleTypes.h"
 #include "ShipModuleVisualOverride.generated.h"
@@ -78,11 +79,11 @@ struct FShipModuleVisualPart
 	FTransform OpeningRelativeTransform = FTransform::Identity;
 
 	/**
-	 * Actor раздвижной двери / интерактивного проёма (будущий runtime и PIE).
-	 * В MVP-превью конструктора приоритет у OpeningMesh; ActorClass — для Module Editor и геймплея.
+	 * Дверь этого проёма. Пусто — только рамка или дыра, без створок.
+	 * Панель на двери не задаётся: её выбирает Blueprint двери.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Docking|WallSlot")
-	TSoftClassPtr<AActor> OpeningActorClass;
+	TSoftClassPtr<AModuleDoor> OpeningActorClass;
 
 	/**
 	 * Задел под life support: закрытая дверь герметична (не смешивает O2-объёмы).

@@ -89,7 +89,7 @@ def make_tr(location, yaw_deg=0.0):
     return tr
 
 
-def make_part(mesh, location, yaw_deg=0.0, wall_socket=None, opening_mesh=None, opening_kind="Passage"):
+def make_part(mesh, location, yaw_deg=0.0, wall_socket=None, opening_mesh=None, opening_kind="Passage", door_class=None):
     part = unreal.ShipModuleVisualPart()
     part.set_editor_property("mesh", mesh)
     part.set_editor_property("relative_transform", make_tr(location, yaw_deg))
@@ -97,12 +97,14 @@ def make_part(mesh, location, yaw_deg=0.0, wall_socket=None, opening_mesh=None, 
         part.set_editor_property("wall_socket_name", unreal.Name(wall_socket))
         kind = (
             unreal.ShipModuleWallOpeningKind.SLIDING_DOOR
-            if opening_kind == "SlidingDoor"
+            if opening_kind == "SlidingDoor" or door_class
             else unreal.ShipModuleWallOpeningKind.PASSAGE
         )
         part.set_editor_property("opening_kind", kind)
         if opening_mesh:
             part.set_editor_property("opening_mesh", opening_mesh)
+        if door_class:
+            part.set_editor_property("opening_actor_class", door_class)
         part.set_editor_property("airtight_when_closed", True)
         part.set_editor_property("affects_oxygen_volume", True)
     return part
@@ -137,6 +139,12 @@ def main():
     door_lr = import_mesh("SM_Wall_Door_400x300", 1.0)
     door_fb = import_mesh("SM_Wall_Door_FB_400x300", 1.0)
     wall_fb = import_mesh("SM_Wall_Solid_FB_400x300", 1.0)
+    sliding_door = None
+    sliding_path = "/Game/Blueprints/Doors/BP_SlidingDoor"
+    if unreal.EditorAssetLibrary.does_asset_exist(sliding_path):
+        sliding_door = unreal.EditorAssetLibrary.load_blueprint_class(sliding_path)
+    else:
+        unreal.log_warning("BP_SlidingDoor missing; corridor walls stay without a door class")
 
     if not all([floor, ceiling, wall_lr, door_lr, door_fb, wall_fb]):
         unreal.log_error("Missing required corridor panel meshes")
@@ -154,10 +162,10 @@ def main():
     parts = [
         make_part(floor, (0.0, 0.0, FLOOR_REL_Z)),
         make_part(ceiling, (0.0, 0.0, CEILING_REL_Z)),
-        make_part(wall_lr, (0.0, -WALL_OFFSET, 0.0), 0.0, "Left_X0_Y0_Z0", door_lr, "Passage"),
-        make_part(wall_lr, (0.0, WALL_OFFSET, 0.0), 180.0, "Right_X0_Y0_Z0", door_lr, "Passage"),
-        make_part(wall_fb, (FACE_OFFSET, 0.0, 0.0), 180.0, "Front_X0_Y0_Z0", door_fb, "Passage"),
-        make_part(wall_fb, (-FACE_OFFSET, 0.0, 0.0), 0.0, "Back_X0_Y0_Z0", door_fb, "Passage"),
+        make_part(wall_lr, (0.0, -WALL_OFFSET, 0.0), 0.0, "Left_X0_Y0_Z0", door_lr, "SlidingDoor", sliding_door),
+        make_part(wall_lr, (0.0, WALL_OFFSET, 0.0), 180.0, "Right_X0_Y0_Z0", door_lr, "SlidingDoor", sliding_door),
+        make_part(wall_fb, (FACE_OFFSET, 0.0, 0.0), 180.0, "Front_X0_Y0_Z0", door_fb, "SlidingDoor", sliding_door),
+        make_part(wall_fb, (-FACE_OFFSET, 0.0, 0.0), 0.0, "Back_X0_Y0_Z0", door_fb, "SlidingDoor", sliding_door),
     ]
 
     override.set_editor_property("visual_parts", parts)

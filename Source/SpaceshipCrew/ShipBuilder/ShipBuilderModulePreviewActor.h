@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "ShipBuilder/ShipBuilderDraftTypes.h"
 #include "ShipModule/ShipModuleTypes.h"
+#include "ModuleDoor.h"
 #include "UsableEquipment.h"
 #include "ShipBuilderModulePreviewActor.generated.h"
 
@@ -164,7 +165,9 @@ private:
 		float WallThickness,
 		float WallSpan,
 		float WallHeight,
-		bool bNormalAlongX) const;
+		bool bNormalAlongX,
+		float OpenWidth = 240.0f,
+		float OpenHeight = 260.0f) const;
 
 	/** Рамка люка в горизонтальной панели пола/потолка (нормаль по Z). */
 	void AddPanelHatchFrame(
@@ -199,6 +202,20 @@ private:
 	void ClearPools(TMap<TObjectPtr<UStaticMesh>, TObjectPtr<UInstancedStaticMeshComponent>>& Pools);
 	void ClearSpawnedEquipment();
 	void SpawnModuleEquipment(const UShipModuleDefinition& Def, const FTransform& ModuleTransform);
+
+	struct FPreviewModule
+	{
+		const UShipModuleDefinition* Def = nullptr;
+		FVector Center = FVector::ZeroVector;
+		FName InstanceId = NAME_None;
+		int32 YawStep = 0;
+	};
+
+	void SpawnConnectedDoors(
+		const FShipBuilderDraftConfig& Draft,
+		const UShipModuleCatalog& Catalog,
+		const TArray<FPreviewModule>& Modules);
+	void ClearSpawnedDoors();
 	void ConfigureSelectionComponent(UInstancedStaticMeshComponent& Component) const;
 	void ConfigureSocketMarkerComponent(UInstancedStaticMeshComponent& Component) const;
 	FVector GetDragGhostWorldCenter(const FVector& ModuleSize) const;
@@ -211,5 +228,8 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<AUsableEquipment>> SpawnedEquipment;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<AModuleDoor>> SpawnedDoors;
 };
 

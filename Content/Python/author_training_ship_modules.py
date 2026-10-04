@@ -103,16 +103,23 @@ def make_tr(location=(0.0, 0.0, 0.0), yaw_deg=0.0):
 	return tr
 
 
-def make_part(mesh, location=(0.0, 0.0, 0.0), yaw_deg=0.0, wall_socket=None, opening_mesh=None):
+def make_part(mesh, location=(0.0, 0.0, 0.0), yaw_deg=0.0, wall_socket=None, opening_mesh=None, door_class=None):
 	part = unreal.ShipModuleVisualPart()
 	if mesh:
 		part.set_editor_property("mesh", mesh)
 	part.set_editor_property("relative_transform", make_tr(location, yaw_deg))
 	if wall_socket:
 		part.set_editor_property("wall_socket_name", unreal.Name(wall_socket))
-		part.set_editor_property("opening_kind", unreal.ShipModuleWallOpeningKind.PASSAGE)
+		kind = (
+			unreal.ShipModuleWallOpeningKind.SLIDING_DOOR
+			if door_class
+			else unreal.ShipModuleWallOpeningKind.PASSAGE
+		)
+		part.set_editor_property("opening_kind", kind)
 		if opening_mesh:
 			part.set_editor_property("opening_mesh", opening_mesh)
+		if door_class:
+			part.set_editor_property("opening_actor_class", door_class)
 		part.set_editor_property("airtight_when_closed", True)
 		part.set_editor_property("affects_oxygen_volume", True)
 	return part
@@ -285,6 +292,13 @@ def apply_training_collision_policy(meshes):
 			ensure_box_collision(mesh)
 
 
+def _load_blueprint_class(path):
+	if not unreal.EditorAssetLibrary.does_asset_exist(path):
+		unreal.log_warning("door class missing: %s" % path)
+		return None
+	return unreal.EditorAssetLibrary.load_blueprint_class(path)
+
+
 def main():
 	global SCALE
 	unreal.log("=== author_training_ship_modules start ===")
@@ -299,6 +313,14 @@ def main():
 
 	door_fb = unreal.EditorAssetLibrary.load_asset(CORRIDOR_DOOR_FB)
 	floor_tile = unreal.EditorAssetLibrary.load_asset(CORRIDOR_FLOOR)
+	sliding_door = _load_blueprint_class("/Game/Blueprints/Doors/BP_SlidingDoor")
+	stern_door = _load_blueprint_class("/Game/Blueprints/Doors/BP_AirlockSternDoor")
+	stern_frame = unreal.EditorAssetLibrary.load_asset("/Game/Meshes/Doors/SM_AirlockSternDoor_Frame_FB")
+	if stern_frame:
+		door_back = stern_frame
+	else:
+		door_back = door_fb
+		unreal.log_warning("stern frame missing; airlock back keeps the corridor door mesh")
 
 	def airlock_parts(m):
 		return [
@@ -311,11 +333,12 @@ def main():
 				loc_of("SM_Airlock_Wall_Back"),
 				0.0,
 				"Back_X0_Y0_Z0",
-				door_fb,
+				door_back,
+				stern_door,
 			),
 			make_part(m.get("SM_Airlock_Wall_Front_L"), loc_of("SM_Airlock_Wall_Front_L"), 180.0),
 			make_part(m.get("SM_Airlock_Wall_Front_R"), loc_of("SM_Airlock_Wall_Front_R"), 180.0),
-			make_part(None, (FACE_OFFSET, 0.0, 0.0), 180.0, "Front_X0_Y0_Z0", door_fb),
+			make_part(None, (FACE_OFFSET, 0.0, 0.0), 180.0, "Front_X0_Y0_Z0", door_fb, sliding_door),
 			make_part(m.get("SM_Airlock_DoorRing"), loc_of("SM_Airlock_DoorRing")),
 		]
 
@@ -359,10 +382,11 @@ def main():
 				0.0,
 				"Back_X0_Y0_Z0",
 				door_fb,
+				sliding_door,
 			),
 			make_part(m.get("SM_Cargo_Wall_Front_L"), loc_of("SM_Cargo_Wall_Front_L"), 180.0),
 			make_part(m.get("SM_Cargo_Wall_Front_R"), loc_of("SM_Cargo_Wall_Front_R"), 180.0),
-			make_part(None, (face_offset_for_cells(2), 0.0, 0.0), 180.0, "Front_X1_Y0_Z0", door_fb),
+			make_part(None, (face_offset_for_cells(2), 0.0, 0.0), 180.0, "Front_X1_Y0_Z0", door_fb, sliding_door),
 		]
 
 	author_module(

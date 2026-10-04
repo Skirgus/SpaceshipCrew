@@ -13,6 +13,7 @@
 #include "ShipModule/ShipModuleVisualOverride.h"
 #include "UsableEquipment.h"
 #include "Engine/World.h"
+#include "Math/RotationMatrix.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace ShipBuilderPreviewActorPrivate
@@ -204,6 +205,7 @@ void AShipBuilderModulePreviewActor::ClearPools(
 
 void AShipBuilderModulePreviewActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	ClearSpawnedDoors();
 	ClearSpawnedEquipment();
 	Super::EndPlay(EndPlayReason);
 }
@@ -218,6 +220,18 @@ void AShipBuilderModulePreviewActor::ClearSpawnedEquipment()
 		}
 	}
 	SpawnedEquipment.Reset();
+}
+
+void AShipBuilderModulePreviewActor::ClearSpawnedDoors()
+{
+	for (AModuleDoor* Door : SpawnedDoors)
+	{
+		if (IsValid(Door))
+		{
+			Door->Destroy();
+		}
+	}
+	SpawnedDoors.Reset();
 }
 
 void AShipBuilderModulePreviewActor::SpawnModuleEquipment(
@@ -384,11 +398,13 @@ void AShipBuilderModulePreviewActor::AddDoorOpeningFrame(
 	const float WallThickness,
 	const float WallSpan,
 	const float WallHeight,
-	const bool bNormalAlongX) const
+	const bool bNormalAlongX,
+	const float InOpenWidth,
+	const float InOpenHeight) const
 {
-	// Match kit door cutout (~240×260); Clamp(constant,…) was stuck at 160 forever.
-	const float OpenWidth = FMath::Clamp(240.0f, 80.0f, FMath::Max(80.0f, WallSpan - 2.0f * WallThickness));
-	const float OpenHeight = FMath::Clamp(260.0f, 120.0f, FMath::Max(120.0f, WallHeight - 2.0f * WallThickness));
+	// Коридорный вырез 240×260; дверь может передать свой размер (корма шлюза шире).
+	const float OpenWidth = FMath::Clamp(InOpenWidth, 80.0f, FMath::Max(80.0f, WallSpan - 2.0f * WallThickness));
+	const float OpenHeight = FMath::Clamp(InOpenHeight, 120.0f, FMath::Max(120.0f, WallHeight - 2.0f * WallThickness));
 
 	const auto AddFrameBox = [&](const FVector& LocalCenter, const FVector& Size)
 	{
@@ -538,6 +554,7 @@ void AShipBuilderModulePreviewActor::RebuildFromDraft(
 	ClearPools(PassageCollisionPools);
 	ClearPools(SelectionMeshPools);
 	ClearPools(SocketMarkerPools);
+	ClearSpawnedDoors();
 	ClearSpawnedEquipment();
 
 	if (Draft.ModuleIds.Num() == 0)
@@ -549,15 +566,7 @@ void AShipBuilderModulePreviewActor::RebuildFromDraft(
 		return;
 	}
 
-	struct FResolvedModule
-	{
-		const UShipModuleDefinition* Def = nullptr;
-		FVector Center = FVector::ZeroVector;
-		FName InstanceId = NAME_None;
-		int32 YawStep = 0;
-	};
-
-	TArray<FResolvedModule> Resolved;
+	TArray<FPreviewModule> Resolved;
 	const int32 PlannedCount = Draft.PlacedModules.Num() > 0 ? Draft.PlacedModules.Num() : Draft.ModuleIds.Num();
 	Resolved.Reserve(PlannedCount);
 
@@ -577,7 +586,7 @@ void AShipBuilderModulePreviewActor::RebuildFromDraft(
 				continue;
 			}
 
-			FResolvedModule Entry;
+			FPreviewModule Entry;
 			Entry.Def = Def;
 			Entry.InstanceId = Placed.InstanceId;
 			Entry.YawStep = Placed.YawStep;
@@ -599,7 +608,7 @@ void AShipBuilderModulePreviewActor::RebuildFromDraft(
 				continue;
 			}
 
-			FResolvedModule Entry;
+			FPreviewModule Entry;
 			Entry.Def = Def;
 			Entry.InstanceId = *FString::Printf(TEXT("Draft%d"), Resolved.Num());
 			Entry.Center = FVector(CursorX + Def->Size.X * 0.5f, 0.0f, Def->Size.Z * 0.5f);
@@ -761,13 +770,12 @@ void AShipBuilderModulePreviewActor::RebuildFromDraft(
 					FTransform LocalTransform = Part.RelativeTransform;
 					if (bSocketOpen)
 					{
-						// Open: OpeningMesh (passage / sliding door mesh). Empty = hole (omit solid).
+						// Открытый сокет: рамка. Створки спавнятся отдельно, один раз на стык.
 						PartMesh = Part.OpeningMesh.Get();
 						if (Part.bUseOpeningRelativeTransform)
 						{
 							LocalTransform = Part.OpeningRelativeTransform;
 						}
-						// OpeningActorClass reserved for future interactive sliding doors / O2 volumes.
 					}
 					else
 					{
@@ -857,6 +865,19 @@ void AShipBuilderModulePreviewActor::RebuildFromDraft(
 						const bool bNormalAlongX =
 							Sock.StartsWith(TEXT("Front")) || Sock.StartsWith(TEXT("Back"));
 						const FVector WallLocal = LocalTransform.GetTranslation();
+						float OpenWidth = 240.0f;
+						float OpenHeight = 260.0f;
+						if (!Part.OpeningActorClass.IsNull())
+						{
+							if (UClass* DoorClass = Part.OpeningActorClass.LoadSynchronous())
+							{
+								if (const AModuleDoor* DoorDefaults = Cast<AModuleDoor>(DoorClass->GetDefaultObject()))
+								{
+									OpenWidth = DoorDefaults->PassageHalfExtent.X * 2.0f;
+									OpenHeight = DoorDefaults->PassageHalfExtent.Z * 2.0f;
+								}
+							}
+						}
 						AddDoorOpeningFrame(
 							PassageCol,
 							ModuleYaw,
@@ -865,7 +886,9 @@ void AShipBuilderModulePreviewActor::RebuildFromDraft(
 							PanelThickness,
 							ShipBuilderGrid::PanelUnitXY,
 							ShipBuilderGrid::PanelUnitZ,
-							bNormalAlongX);
+							bNormalAlongX,
+							OpenWidth,
+							OpenHeight);
 					}
 				}
 
@@ -1238,6 +1261,257 @@ void AShipBuilderModulePreviewActor::RebuildFromDraft(
 				TryAddVerticalWallPanel(TEXT("Right"), IX, Cells.Y - 1, IZ, false);
 			}
 		}
+	}
+
+	SpawnConnectedDoors(Draft, Catalog, Resolved);
+}
+
+void AShipBuilderModulePreviewActor::SpawnConnectedDoors(
+	const FShipBuilderDraftConfig& Draft,
+	const UShipModuleCatalog& Catalog,
+	const TArray<FPreviewModule>& Modules)
+{
+	UWorld* World = GetWorld();
+	if (!World || Modules.Num() == 0)
+	{
+		return;
+	}
+
+	const auto FindModule = [&Modules](const FName InstanceId) -> const FPreviewModule*
+	{
+		return Modules.FindByPredicate(
+			[InstanceId](const FPreviewModule& Module)
+			{
+				return Module.InstanceId == InstanceId;
+			});
+	};
+
+	const auto FindDoorPart = [](const UShipModuleDefinition& Def, const FName SocketName) -> const FShipModuleVisualPart*
+	{
+		const UShipModuleVisualOverride* Visual = Def.GetVisualOverride();
+		if (!Visual || SocketName.IsNone())
+		{
+			return nullptr;
+		}
+		const FShipModuleVisualPart* Fallback = nullptr;
+		for (const FShipModuleVisualPart& Part : Visual->VisualParts)
+		{
+			if (Part.WallSocketName.IsNone()
+				|| !SpaceshipCrew_DoPanelSocketsMatch(Part.WallSocketName, SocketName))
+			{
+				continue;
+			}
+			if (!Fallback)
+			{
+				Fallback = &Part;
+			}
+			if (!Part.OpeningActorClass.IsNull())
+			{
+				return &Part;
+			}
+		}
+		return Fallback;
+	};
+
+	const auto LoadDoorClass = [](const FShipModuleVisualPart* Part) -> UClass*
+	{
+		if (!Part || Part->OpeningActorClass.IsNull())
+		{
+			return nullptr;
+		}
+		UClass* Class = Part->OpeningActorClass.LoadSynchronous();
+		if (!Class || !Class->IsChildOf(AModuleDoor::StaticClass()))
+		{
+			return nullptr;
+		}
+		return Class;
+	};
+
+	const auto SocketKey = [](const FName InstanceId, const FName SocketName)
+	{
+		return InstanceId.ToString() + TEXT("|") + SocketName.ToString();
+	};
+
+	const auto InwardLocalForSocket = [](const FName SocketName) -> FVector
+	{
+		const FString Sock = SocketName.ToString();
+		if (Sock.StartsWith(TEXT("Front")))
+		{
+			return FVector(-1.0f, 0.0f, 0.0f);
+		}
+		if (Sock.StartsWith(TEXT("Back")))
+		{
+			return FVector(1.0f, 0.0f, 0.0f);
+		}
+		if (Sock.StartsWith(TEXT("Left")))
+		{
+			return FVector(0.0f, 1.0f, 0.0f);
+		}
+		if (Sock.StartsWith(TEXT("Right")))
+		{
+			return FVector(0.0f, -1.0f, 0.0f);
+		}
+		return FVector::ZeroVector;
+	};
+
+	const auto SpawnDoor = [&](
+		UClass* DoorClass,
+		const FPreviewModule& OwnerModule,
+		const FShipModuleVisualPart& Part,
+		const FPreviewModule* NeighborModule,
+		const FShipModuleVisualPart* NeighborPart)
+	{
+		if (!DoorClass || !OwnerModule.Def)
+		{
+			return;
+		}
+		const FVector InwardLocal = InwardLocalForSocket(Part.WallSocketName);
+		if (InwardLocal.IsNearlyZero())
+		{
+			return;
+		}
+
+		const FRotator ModuleYaw(0.0f, static_cast<float>(OwnerModule.YawStep) * 90.0f, 0.0f);
+		const FTransform ModuleTransform(ModuleYaw, OwnerModule.Center, FVector::OneVector);
+		const FVector InwardWorld = ModuleTransform.GetRotation().RotateVector(InwardLocal).GetSafeNormal();
+		const FVector SlideWorld = FVector::CrossProduct(InwardWorld, FVector::UpVector).GetSafeNormal();
+		if (SlideWorld.IsNearlyZero())
+		{
+			return;
+		}
+
+		const AModuleDoor* Defaults = Cast<AModuleDoor>(DoorClass->GetDefaultObject());
+		const FVector OpeningOffset = Defaults ? Defaults->OpeningCenterOffset : FVector::ZeroVector;
+		const FVector WorldPos = ModuleTransform.TransformPosition(
+			Part.RelativeTransform.GetTranslation() + OpeningOffset);
+		const FQuat Rotation = FRotationMatrix::MakeFromXY(SlideWorld, InwardWorld).ToQuat();
+		const FTransform DoorTransform(Rotation, WorldPos, FVector::OneVector);
+
+		// Стена 20 см, пластина панели 10 см. Центр панели — сразу за внутренней гранью своей стены.
+		constexpr float WallHalfThickness = 10.0f;
+		constexpr float PanelHalfThickness = 5.0f;
+		constexpr float FaceGap = 0.5f;
+		const float Proud = WallHalfThickness + PanelHalfThickness + FaceGap;
+		float NegativeY = -Proud;
+		if (NeighborModule && NeighborModule->Def && NeighborPart)
+		{
+			const FRotator NeighborYaw(0.0f, static_cast<float>(NeighborModule->YawStep) * 90.0f, 0.0f);
+			const FTransform NeighborTransform(NeighborYaw, NeighborModule->Center, FVector::OneVector);
+			const FVector NeighborWallWorld = NeighborTransform.TransformPosition(
+				NeighborPart->RelativeTransform.GetTranslation());
+			const float NeighborCenterY = FVector::DotProduct(NeighborWallWorld - WorldPos, InwardWorld);
+			NegativeY = NeighborCenterY - Proud;
+		}
+
+		AModuleDoor* Door = World->SpawnActorDeferred<AModuleDoor>(
+			DoorClass,
+			DoorTransform,
+			this,
+			nullptr,
+			ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		if (!Door)
+		{
+			return;
+		}
+		Door->SetPanelSides(true, true);
+		Door->SetPanelOffsets(Proud, NegativeY);
+		Door->FinishSpawning(DoorTransform);
+		Door->EnsureInitialized();
+		Door->AttachToActor(this, FAttachmentTransformRules::KeepWorldTransform);
+		SpawnedDoors.Add(Door);
+	};
+
+	TSet<FString> CoveredSockets;
+	const auto ConsumeConnection = [&](
+		const FName InstanceA,
+		const FName SocketA,
+		const FName InstanceB,
+		const FName SocketB)
+	{
+		const FPreviewModule* ModA = FindModule(InstanceA);
+		const FPreviewModule* ModB = FindModule(InstanceB);
+		if (!ModA || !ModB || !ModA->Def || !ModB->Def)
+		{
+			return;
+		}
+		if (!ModA->Def->bHasInterior || !ModB->Def->bHasInterior)
+		{
+			return;
+		}
+
+		CoveredSockets.Add(SocketKey(InstanceA, SocketA));
+		CoveredSockets.Add(SocketKey(InstanceB, SocketB));
+
+		const FShipModuleVisualPart* PartA = FindDoorPart(*ModA->Def, SocketA);
+		const FShipModuleVisualPart* PartB = FindDoorPart(*ModB->Def, SocketB);
+		UClass* ClassA = LoadDoorClass(PartA);
+		UClass* ClassB = LoadDoorClass(PartB);
+		const bool bPreferA = ClassA && (!ClassB || ModA->InstanceId.LexicalLess(ModB->InstanceId));
+		UClass* DoorClass = bPreferA ? ClassA : ClassB;
+		const FShipModuleVisualPart* Part = bPreferA ? PartA : PartB;
+		const FPreviewModule* Owner = bPreferA ? ModA : ModB;
+		if (!DoorClass || !Part || !Owner)
+		{
+			return;
+		}
+		const FPreviewModule* Neighbor = bPreferA ? ModB : ModA;
+		const FShipModuleVisualPart* NeighborPart = bPreferA ? PartB : PartA;
+		SpawnDoor(DoorClass, *Owner, *Part, Neighbor, NeighborPart);
+	};
+
+	if (Draft.Connections.Num() > 0)
+	{
+		for (const FShipBuilderDraftConnection& Connection : Draft.Connections)
+		{
+			ConsumeConnection(
+				Connection.ModuleAInstanceId,
+				Connection.ModuleASocketName,
+				Connection.ModuleBInstanceId,
+				Connection.ModuleBSocketName);
+		}
+	}
+	else
+	{
+		FCatalogShipBuildModuleResolver Resolver(Catalog);
+		FShipBuildDomainModel DomainModel(Resolver);
+		FString DomainError;
+		if (SpaceshipCrew_BuildDomainFromDraftChain(Draft, Resolver, DomainModel, DomainError))
+		{
+			for (const FShipBuildModuleConnection& Connection : DomainModel.GetConnections())
+			{
+				ConsumeConnection(
+					Connection.ModuleAInstanceId,
+					Connection.ModuleASocketName,
+					Connection.ModuleBInstanceId,
+					Connection.ModuleBSocketName);
+			}
+		}
+	}
+
+	for (const FPreviewModule& Module : Modules)
+	{
+		if (!Module.Def || Module.Def->ForcedOpeningSide == EShipModuleOpeningSide::None)
+		{
+			continue;
+		}
+		if (!ShouldForceOpeningForSide(*Module.Def, Module.Def->ForcedOpeningSide))
+		{
+			continue;
+		}
+		const FName SocketName = ShipBuilderPreviewActorPrivate::ForcedOpeningSocketForSide(
+			Module.Def->GetEffectiveCellSize(),
+			Module.Def->ForcedOpeningSide);
+		if (SocketName.IsNone() || CoveredSockets.Contains(SocketKey(Module.InstanceId, SocketName)))
+		{
+			continue;
+		}
+		const FShipModuleVisualPart* Part = FindDoorPart(*Module.Def, SocketName);
+		UClass* DoorClass = LoadDoorClass(Part);
+		if (!DoorClass || !Part)
+		{
+			continue;
+		}
+		SpawnDoor(DoorClass, Module, *Part, nullptr, nullptr);
 	}
 }
 
