@@ -1415,6 +1415,16 @@ void AShipBuilderModulePreviewActor::SpawnConnectedDoors(
 		}
 		Door->SetPanelSides(true, true);
 		Door->SetPanelOffsets(Proud, NegativeY);
+		if (NeighborModule)
+		{
+			const bool bAirtight = Part.bAirtightWhenClosed
+				&& Part.OpeningKind == EShipModuleWallOpeningKind::SlidingDoor;
+			Door->SetOxygenConnection(
+				OwnerModule.InstanceId,
+				NeighborModule->InstanceId,
+				bAirtight,
+				Part.bAffectsOxygenVolume);
+		}
 		Door->FinishSpawning(DoorTransform);
 		Door->EnsureInitialized();
 		Door->AttachToActor(this, FAttachmentTransformRules::KeepWorldTransform);

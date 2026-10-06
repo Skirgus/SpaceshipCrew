@@ -8,6 +8,7 @@
 #include "ShipBuilder/ShipBuilderModulePreviewActor.h"
 #include "ShipModule/ShipModuleCatalog.h"
 #include "ShipModule/ShipModuleDefinition.h"
+#include "ShipModule/ShipOxygenSubsystem.h"
 #include "SpaceshipCrewCharacter.h"
 #include "SpaceshipCrewTrainingPlayerController.h"
 #include "Components/DirectionalLightComponent.h"
@@ -263,6 +264,11 @@ bool ASpaceshipCrewTrainingGameMode::SpawnTrainingShipHull()
 
 	TrainingHull->SetPreviewDamageEnabled(false);
 	TrainingHull->RebuildFromDraft(Document.ModuleLayout, *Catalog);
+
+	if (UShipOxygenSubsystem* Oxygen = World->GetSubsystem<UShipOxygenSubsystem>())
+	{
+		Oxygen->BindShip(Document.ModuleLayout, *Catalog, TrainingHull);
+	}
 
 	EngineeringModuleCenter = FVector(200.0f, 200.0f, 150.0f);
 	for (const FShipBuilderPlacedModule& Placed : Document.ModuleLayout.PlacedModules)

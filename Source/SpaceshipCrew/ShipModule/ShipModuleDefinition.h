@@ -63,6 +63,13 @@ public:
 	bool bHasInterior = false;
 
 	/**
+	 * Потолок кислородного резервуара, единицы.
+	 * Имеет смысл у OxygenTank. 3600 ед. хватает одному человеку на час.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LifeSupport", meta = (ClampMin = "0.0"))
+	float OxygenCapacity = 0.0f;
+
+	/**
 	 * Принудительная сторона проёма в оболочке модуля (MVP-визуал).
 	 * В первую очередь используется для Airlock: выбранная сторона отображается как проём,
 	 * даже если к ней не пристыкован соседний модуль.

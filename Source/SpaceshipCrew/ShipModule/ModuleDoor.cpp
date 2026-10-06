@@ -100,6 +100,28 @@ void AModuleDoor::ToggleDoor()
 	SetDoorOpen(!bTargetOpen);
 }
 
+void AModuleDoor::SetOxygenConnection(
+	const FName InModuleA,
+	const FName InModuleB,
+	const bool bInAirtightWhenClosed,
+	const bool bInAffectsOxygenVolume)
+{
+	OxygenModuleA = InModuleA;
+	OxygenModuleB = InModuleB;
+	bOxygenAirtightWhenClosed = bInAirtightWhenClosed;
+	bOxygenAffectsVolume = bInAffectsOxygenVolume;
+}
+
+bool AModuleDoor::HasOxygenConnection() const
+{
+	return bOxygenAffectsVolume && !OxygenModuleA.IsNone() && !OxygenModuleB.IsNone();
+}
+
+bool AModuleDoor::IsOxygenLinkOpen() const
+{
+	return !bOxygenAirtightWhenClosed || IsTargetOpen();
+}
+
 void AModuleDoor::Tick(const float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);

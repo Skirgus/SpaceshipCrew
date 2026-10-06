@@ -52,6 +52,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Door")
 	bool IsTargetOpen() const { return bTargetOpen; }
 
+	/** Какие отсеки соединяет эта дверь. Вызывать при спавне корпуса. */
+	void SetOxygenConnection(FName InModuleA, FName InModuleB, bool bInAirtightWhenClosed, bool bInAffectsOxygenVolume);
+
+	bool HasOxygenConnection() const;
+	bool IsOxygenLinkOpen() const;
+	FName GetOxygenModuleA() const { return OxygenModuleA; }
+	FName GetOxygenModuleB() const { return OxygenModuleB; }
+
 	/**
 	 * Лампа на панели этой стороны показывает модуль за дверью.
 	 * PanelSideSign +1 — панель в +Y двери. Состояние модулей пока не считается.
@@ -117,6 +125,11 @@ private:
 	void ApplySlide();
 	void SpawnPanels();
 	void DestroyPanels();
+
+	FName OxygenModuleA = NAME_None;
+	FName OxygenModuleB = NAME_None;
+	bool bOxygenAirtightWhenClosed = true;
+	bool bOxygenAffectsVolume = false;
 
 	bool bSpawnPanelPositiveY = true;
 	bool bSpawnPanelNegativeY = true;

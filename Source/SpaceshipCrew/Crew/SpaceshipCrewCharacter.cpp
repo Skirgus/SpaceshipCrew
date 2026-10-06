@@ -235,11 +235,14 @@ void ASpaceshipCrewCharacter::PollGameplayInput(float DeltaSeconds)
 			MoveRight(Right);
 		}
 
-		float MouseX = 0.0f;
-		float MouseY = 0.0f;
-		PC->GetInputMouseDelta(MouseX, MouseY);
-		AddControllerYawInput(MouseX);
-		AddControllerPitchInput(-MouseY);
+		if (!PC->bShowMouseCursor)
+		{
+			float MouseX = 0.0f;
+			float MouseY = 0.0f;
+			PC->GetInputMouseDelta(MouseX, MouseY);
+			AddControllerYawInput(MouseX);
+			AddControllerPitchInput(-MouseY);
+		}
 
 		PollHeldItemUse(PC);
 	}

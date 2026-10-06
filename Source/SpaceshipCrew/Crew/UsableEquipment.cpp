@@ -214,6 +214,7 @@ void AUsableEquipment::EndUse()
 
 	HideInteractionUI();
 	UserPawn = nullptr;
+	NotifyUseEnded(PreviousUser);
 	OnEquipmentReleased(PreviousUser);
 }
 
@@ -261,7 +262,18 @@ void AUsableEquipment::ShowInteractionUI(APawn* User)
 	if (ActiveWidget)
 	{
 		ActiveWidget->AddToViewport(20);
+		InitializeInteractionWidget(ActiveWidget);
 	}
+}
+
+void AUsableEquipment::InitializeInteractionWidget(UUserWidget* Widget)
+{
+	(void)Widget;
+}
+
+void AUsableEquipment::NotifyUseEnded(APawn* PreviousUser)
+{
+	(void)PreviousUser;
 }
 
 void AUsableEquipment::HideInteractionUI()

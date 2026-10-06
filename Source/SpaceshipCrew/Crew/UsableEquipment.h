@@ -144,6 +144,12 @@ protected:
 	void HideInteractionUI();
 	void SetUserMovementLocked(APawn* User, bool bLocked) const;
 
+	/** Виджет уже создан и добавлен на экран. Наследник передаёт ему контекст. */
+	virtual void InitializeInteractionWidget(UUserWidget* Widget);
+
+	/** Вызывается в конце EndUse, пока известен бывший пользователь. */
+	virtual void NotifyUseEnded(APawn* PreviousUser);
+
 	UPROPERTY(Transient)
 	TObjectPtr<APawn> UserPawn;
 
