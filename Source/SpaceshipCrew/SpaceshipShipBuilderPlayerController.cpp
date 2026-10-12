@@ -16,6 +16,19 @@
 #include "ShipBuilder/ShipBlueprintSessionSubsystem.h"
 #include "ShipBuilder/ShipBlueprintTypes.h"
 #include "Misc/MessageDialog.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "InputAction.h"
+#include "InputActionValue.h"
+#include "InputMappingContext.h"
+#include "InputModifiers.h"
+#include "InputCoreTypes.h"
+#include "GameFramework/InputSettings.h"
+
+ASpaceshipShipBuilderPlayerController::ASpaceshipShipBuilderPlayerController()
+{
+	BuildShipBuilderInput();
+}
 
 namespace SpaceshipShipBuilderInputPrivate
 {
@@ -56,6 +69,7 @@ void ASpaceshipShipBuilderPlayerController::BeginPlay()
 
 void ASpaceshipShipBuilderPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	RemoveShipBuilderMappingContext();
 	if (PreviewActor)
 	{
 		PreviewActor->Destroy();
@@ -79,29 +93,16 @@ void ASpaceshipShipBuilderPlayerController::EndPlay(const EEndPlayReason::Type E
 void ASpaceshipShipBuilderPlayerController::SetupInputComponent()
 {
 	Super::SetupInputComponent();
-	if (!InputComponent)
+	if (UEnhancedInputComponent* EnhancedInput = Cast<UEnhancedInputComponent>(InputComponent))
 	{
-		return;
+		BindShipBuilderInput(EnhancedInput);
+		AddShipBuilderMappingContext();
 	}
-	InputComponent->BindKey(EKeys::G, IE_Pressed, this, &ASpaceshipShipBuilderPlayerController::ToggleCatalog);
-	InputComponent->BindKey(EKeys::C, IE_Pressed, this, &ASpaceshipShipBuilderPlayerController::ToggleChecklist);
-	InputComponent->BindKey(EKeys::Tab, IE_Pressed, this, &ASpaceshipShipBuilderPlayerController::OnExitPressed);
-	InputComponent->BindKey(EKeys::Q, IE_Pressed, this, &ASpaceshipShipBuilderPlayerController::CatalogCyclePrev);
-	InputComponent->BindKey(EKeys::T, IE_Pressed, this, &ASpaceshipShipBuilderPlayerController::CatalogCycleNext);
-	InputComponent->BindKey(EKeys::R, IE_Pressed, this, &ASpaceshipShipBuilderPlayerController::RotatePlacementRight);
-	InputComponent->BindKey(EKeys::E, IE_Pressed, this, &ASpaceshipShipBuilderPlayerController::RotatePlacementLeft);
-	InputComponent->BindKey(EKeys::PageUp, IE_Pressed, this, &ASpaceshipShipBuilderPlayerController::MovePlacementUp);
-	InputComponent->BindKey(EKeys::PageDown, IE_Pressed, this, &ASpaceshipShipBuilderPlayerController::MovePlacementDown);
-	InputComponent->BindKey(EKeys::RightMouseButton, IE_Pressed, this, &ASpaceshipShipBuilderPlayerController::OnRightMouseLookPressed);
-	InputComponent->BindKey(EKeys::RightMouseButton, IE_Released, this, &ASpaceshipShipBuilderPlayerController::OnRightMouseLookReleased);
-	InputComponent->BindKey(EKeys::LeftMouseButton, IE_Pressed, this, &ASpaceshipShipBuilderPlayerController::OnSelectOrBeginDragPressed);
-	InputComponent->BindKey(EKeys::LeftMouseButton, IE_Released, this, &ASpaceshipShipBuilderPlayerController::OnEndDragReleased);
 }
 
 void ASpaceshipShipBuilderPlayerController::PlayerTick(float DeltaSeconds)
 {
 	Super::PlayerTick(DeltaSeconds);
-	UpdateRightMouseLook();
 	UpdateHoveredModuleUnderCursor();
 	UpdateModuleDrag();
 }
@@ -615,6 +616,36 @@ void ASpaceshipShipBuilderPlayerController::MovePlacementDown()
 	RefreshShipBuilderUi();
 }
 
+void ASpaceshipShipBuilderPlayerController::OnBuilderLook(const FInputActionValue& Value)
+{
+	if (!bRightMouseLookActive)
+	{
+		return;
+	}
+
+	const FVector2D Look = Value.Get<FVector2D>();
+	if (Look.IsNearlyZero())
+	{
+		return;
+	}
+
+	float FovScale = 1.0f;
+	if (const UInputSettings* Settings = GetDefault<UInputSettings>())
+	{
+		if (Settings->bEnableFOVScaling && PlayerCameraManager)
+		{
+			FovScale = Settings->FOVScale * PlayerCameraManager->GetFOVAngle();
+		}
+	}
+
+	constexpr float LookSensitivity = 0.12f;
+	FRotator NewRotation = GetControlRotation();
+	NewRotation.Yaw += Look.X * FovScale * LookSensitivity;
+	NewRotation.Pitch = FMath::ClampAngle(
+		NewRotation.Pitch - Look.Y * FovScale * LookSensitivity, -85.0f, 85.0f);
+	SetControlRotation(NewRotation);
+}
+
 void ASpaceshipShipBuilderPlayerController::OnRightMouseLookPressed()
 {
 	bRightMouseLookActive = true;
@@ -625,24 +656,122 @@ void ASpaceshipShipBuilderPlayerController::OnRightMouseLookReleased()
 	bRightMouseLookActive = false;
 }
 
-void ASpaceshipShipBuilderPlayerController::UpdateRightMouseLook()
+void ASpaceshipShipBuilderPlayerController::BuildShipBuilderInput()
 {
-	if (!bRightMouseLookActive)
+	auto MakeDigital = [this](const TCHAR* Name) -> UInputAction*
+	{
+		UInputAction* Action = CreateDefaultSubobject<UInputAction>(Name);
+		Action->ValueType = EInputActionValueType::Boolean;
+		return Action;
+	};
+
+	LookAction = CreateDefaultSubobject<UInputAction>(TEXT("IA_BuilderLook"));
+	LookAction->ValueType = EInputActionValueType::Axis2D;
+	OrbitAction = MakeDigital(TEXT("IA_BuilderOrbit"));
+	SelectAction = MakeDigital(TEXT("IA_BuilderSelect"));
+	CatalogAction = MakeDigital(TEXT("IA_BuilderCatalog"));
+	ChecklistAction = MakeDigital(TEXT("IA_BuilderChecklist"));
+	ExitAction = MakeDigital(TEXT("IA_BuilderExit"));
+	CatalogPrevAction = MakeDigital(TEXT("IA_BuilderCatalogPrev"));
+	CatalogNextAction = MakeDigital(TEXT("IA_BuilderCatalogNext"));
+	RotateRightAction = MakeDigital(TEXT("IA_BuilderRotateRight"));
+	RotateLeftAction = MakeDigital(TEXT("IA_BuilderRotateLeft"));
+	MoveUpAction = MakeDigital(TEXT("IA_BuilderMoveUp"));
+	MoveDownAction = MakeDigital(TEXT("IA_BuilderMoveDown"));
+
+	ShipBuilderMappingContext = CreateDefaultSubobject<UInputMappingContext>(TEXT("IMC_ShipBuilder"));
+	if (!ShipBuilderMappingContext->GetMappings().IsEmpty())
 	{
 		return;
 	}
-	float DeltaX = 0.0f;
-	float DeltaY = 0.0f;
-	GetInputMouseDelta(DeltaX, DeltaY);
-	if (FMath::IsNearlyZero(DeltaX) && FMath::IsNearlyZero(DeltaY))
+
+	UInputModifierScalar* LookScale = CreateDefaultSubobject<UInputModifierScalar>(TEXT("Mod_BuilderLook"));
+	LookScale->Scalar = FVector(0.07, 0.07, 0.0);
+	UInputModifierSwizzleAxis* LookSwizzle = CreateDefaultSubobject<UInputModifierSwizzleAxis>(TEXT("Mod_BuilderLookSwizzle"));
+	LookSwizzle->Order = EInputAxisSwizzle::YXZ;
+
+	ShipBuilderMappingContext->MapKey(LookAction, EKeys::MouseX).Modifiers.Add(LookScale);
+	FEnhancedActionKeyMapping& MouseY = ShipBuilderMappingContext->MapKey(LookAction, EKeys::MouseY);
+	MouseY.Modifiers.Add(LookScale);
+	MouseY.Modifiers.Add(LookSwizzle);
+
+	ShipBuilderMappingContext->MapKey(OrbitAction, EKeys::RightMouseButton);
+	ShipBuilderMappingContext->MapKey(SelectAction, EKeys::LeftMouseButton);
+	ShipBuilderMappingContext->MapKey(CatalogAction, EKeys::G);
+	ShipBuilderMappingContext->MapKey(ChecklistAction, EKeys::C);
+	ShipBuilderMappingContext->MapKey(ExitAction, EKeys::Tab);
+	ShipBuilderMappingContext->MapKey(CatalogPrevAction, EKeys::Q);
+	ShipBuilderMappingContext->MapKey(CatalogNextAction, EKeys::T);
+	ShipBuilderMappingContext->MapKey(RotateRightAction, EKeys::R);
+	ShipBuilderMappingContext->MapKey(RotateLeftAction, EKeys::E);
+	ShipBuilderMappingContext->MapKey(MoveUpAction, EKeys::PageUp);
+	ShipBuilderMappingContext->MapKey(MoveDownAction, EKeys::PageDown);
+}
+
+void ASpaceshipShipBuilderPlayerController::BindShipBuilderInput(UEnhancedInputComponent* Input)
+{
+	const ASpaceshipShipBuilderPlayerController* Defaults = GetDefault<ASpaceshipShipBuilderPlayerController>();
+	if (!Input || !Defaults || bShipBuilderInputBound)
 	{
 		return;
 	}
-	constexpr float LookSensitivity = 0.12f;
-	FRotator NewRotation = GetControlRotation();
-	NewRotation.Yaw += DeltaX * LookSensitivity;
-	NewRotation.Pitch = FMath::ClampAngle(NewRotation.Pitch - DeltaY * LookSensitivity, -85.0f, 85.0f);
-	SetControlRotation(NewRotation);
+	bShipBuilderInputBound = true;
+
+	Input->BindAction(Defaults->LookAction, ETriggerEvent::Triggered, this, &ASpaceshipShipBuilderPlayerController::OnBuilderLook);
+	Input->BindAction(Defaults->OrbitAction, ETriggerEvent::Started, this, &ASpaceshipShipBuilderPlayerController::OnRightMouseLookPressed);
+	Input->BindAction(Defaults->OrbitAction, ETriggerEvent::Completed, this, &ASpaceshipShipBuilderPlayerController::OnRightMouseLookReleased);
+	Input->BindAction(Defaults->OrbitAction, ETriggerEvent::Canceled, this, &ASpaceshipShipBuilderPlayerController::OnRightMouseLookReleased);
+	Input->BindAction(Defaults->SelectAction, ETriggerEvent::Started, this, &ASpaceshipShipBuilderPlayerController::OnSelectOrBeginDragPressed);
+	Input->BindAction(Defaults->SelectAction, ETriggerEvent::Completed, this, &ASpaceshipShipBuilderPlayerController::OnEndDragReleased);
+	Input->BindAction(Defaults->SelectAction, ETriggerEvent::Canceled, this, &ASpaceshipShipBuilderPlayerController::OnEndDragReleased);
+	Input->BindAction(Defaults->CatalogAction, ETriggerEvent::Started, this, &ASpaceshipShipBuilderPlayerController::ToggleCatalog);
+	Input->BindAction(Defaults->ChecklistAction, ETriggerEvent::Started, this, &ASpaceshipShipBuilderPlayerController::ToggleChecklist);
+	Input->BindAction(Defaults->ExitAction, ETriggerEvent::Started, this, &ASpaceshipShipBuilderPlayerController::OnExitPressed);
+	Input->BindAction(Defaults->CatalogPrevAction, ETriggerEvent::Started, this, &ASpaceshipShipBuilderPlayerController::CatalogCyclePrev);
+	Input->BindAction(Defaults->CatalogNextAction, ETriggerEvent::Started, this, &ASpaceshipShipBuilderPlayerController::CatalogCycleNext);
+	Input->BindAction(Defaults->RotateRightAction, ETriggerEvent::Started, this, &ASpaceshipShipBuilderPlayerController::RotatePlacementRight);
+	Input->BindAction(Defaults->RotateLeftAction, ETriggerEvent::Started, this, &ASpaceshipShipBuilderPlayerController::RotatePlacementLeft);
+	Input->BindAction(Defaults->MoveUpAction, ETriggerEvent::Started, this, &ASpaceshipShipBuilderPlayerController::MovePlacementUp);
+	Input->BindAction(Defaults->MoveDownAction, ETriggerEvent::Started, this, &ASpaceshipShipBuilderPlayerController::MovePlacementDown);
+}
+
+void ASpaceshipShipBuilderPlayerController::AddShipBuilderMappingContext()
+{
+	const ASpaceshipShipBuilderPlayerController* Defaults = GetDefault<ASpaceshipShipBuilderPlayerController>();
+	if (bShipBuilderMappingAdded || !Defaults || !Defaults->ShipBuilderMappingContext)
+	{
+		return;
+	}
+
+	ULocalPlayer* LocalPlayer = GetLocalPlayer();
+	if (!LocalPlayer)
+	{
+		return;
+	}
+
+	if (UEnhancedInputLocalPlayerSubsystem* Subsystem = LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>())
+	{
+		Subsystem->AddMappingContext(Defaults->ShipBuilderMappingContext, 0);
+		bShipBuilderMappingAdded = true;
+	}
+}
+
+void ASpaceshipShipBuilderPlayerController::RemoveShipBuilderMappingContext()
+{
+	const ASpaceshipShipBuilderPlayerController* Defaults = GetDefault<ASpaceshipShipBuilderPlayerController>();
+	if (!bShipBuilderMappingAdded || !Defaults || !Defaults->ShipBuilderMappingContext)
+	{
+		return;
+	}
+
+	if (ULocalPlayer* LocalPlayer = GetLocalPlayer())
+	{
+		if (UEnhancedInputLocalPlayerSubsystem* Subsystem = LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>())
+		{
+			Subsystem->RemoveMappingContext(Defaults->ShipBuilderMappingContext);
+		}
+	}
+	bShipBuilderMappingAdded = false;
 }
 
 void ASpaceshipShipBuilderPlayerController::OnSelectOrBeginDragPressed()

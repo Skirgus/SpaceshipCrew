@@ -24,6 +24,7 @@ public class SpaceshipCrew : ModuleRules
 			"CoreUObject",
 			"Engine",
 			"InputCore",
+			"EnhancedInput",
 			"UMG",
 			"Slate",
 			"SlateCore",

@@ -52,6 +52,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Item")
 	bool SupportsSecondaryAction() const { return bSupportsSecondaryAction; }
 
+	/** ПКМ удерживается: камера ближе, персонаж смотрит по прицелу. */
+	UFUNCTION(BlueprintPure, Category = "Item")
+	bool AimsOnSecondaryHold() const { return bAimsOnSecondaryHold || bRepairsModuleDamage; }
+
+	/** Включить или снять позу прицеливания. bPrimaryActive — пламя уже держит монтаж. */
+	void SetRepairAiming(APawn* User, bool bAiming, bool bPrimaryActive);
+
+	bool IsRepairAiming() const { return bRepairAiming; }
+
 	/** Мир / в инвентаре / в руках. */
 	UFUNCTION(BlueprintPure, Category = "Item")
 	bool IsWorldPickup() const { return bIsWorldPickup; }
@@ -84,8 +93,44 @@ public:
 	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Item")
 	void OnPrimaryUse(APawn* User);
 
+	/** Пока ЛКМ зажата. База чинит AModuleDamage, если включён bRepairsModuleDamage. */
+	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Item")
+	void TickPrimaryUse(APawn* User, float DeltaSeconds);
+
+	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Item")
+	void EndPrimaryUse(APawn* User);
+
 	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Item")
 	void OnSecondaryUse(APawn* User);
+
+	UFUNCTION(BlueprintPure, Category = "Item")
+	bool IsPrimaryUseHeld() const { return bPrimaryUseIsHeld; }
+
+	/** Горелка перегрелась и не зажигается, пока не остынет. */
+	UFUNCTION(BlueprintPure, Category = "Item|Repair")
+	bool IsRepairOverheated() const { return bRepairOverheated; }
+
+	/**
+	 * Заряд и остывание горелки. bBurning тратит заряд.
+	 * true — заряд кончился в этом шаге, пламя надо погасить.
+	 */
+	static bool AdvanceRepairDuty(
+		float& BurnRemaining,
+		float& CooldownRemaining,
+		bool& bOverheated,
+		float DeltaSeconds,
+		bool bBurning,
+		float BurnSeconds,
+		float CooldownSeconds);
+
+	/** Пока кнопка отпущена или горелка уже погасла: только остывание. */
+	void TickRepairIdle(float DeltaSeconds);
+
+	/** true один раз, когда заряд кончился и удержание надо снять. */
+	bool ConsumeRepairExhausted();
+
+	/** Удержание ЛКМ и луч в пробоину. Для CDO горелки, пока флаг не записан в Blueprint. */
+	void ConfigureAsHeldRepairTool(float TraceDistance = 200.0f);
 
 	/** Остановить монтаж на персонаже (например grip при unequip). */
 	UFUNCTION(BlueprintCallable, Category = "Item|Animation")
@@ -130,6 +175,33 @@ public:
 	/** Если false — ПКМ ничего не делает. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item")
 	bool bSupportsSecondaryAction = false;
+
+	/** Удержание ПКМ прицеливает предмет, а не вызывает одиночное действие. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item")
+	bool bAimsOnSecondaryHold = false;
+
+	/** ЛКМ держится, а не щёлкается один раз. Пламя гаснет на отпускании. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item")
+	bool bPrimaryUseIsHeld = false;
+
+	/** Пока удержание активно, луч чинит попавшую пробоину. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Repair", meta = (EditCondition = "bPrimaryUseIsHeld"))
+	bool bRepairsModuleDamage = false;
+
+	/** Дальность луча впереди персонажа вдоль взгляда камеры (см). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Repair", meta = (ClampMin = "10.0", EditCondition = "bRepairsModuleDamage"))
+	float RepairTraceDistance = 200.0f;
+
+	/**
+	 * Сколько секунд горелка держит пламя.
+	 * 6.25 с — половина пробоины ступени 5 при 2.5 с на ступень.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Repair", meta = (ClampMin = "0.1", EditCondition = "bRepairsModuleDamage"))
+	float RepairBurnSeconds = 6.25f;
+
+	/** После полного расхода пламя гаснет на это время, затем заряд снова полный. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Repair", meta = (ClampMin = "0.1", EditCondition = "bRepairsModuleDamage"))
+	float RepairCooldownSeconds = 6.25f;
 
 	/** Доп. смещение после аттача к HandSocketName (обычно Zero для grip_r). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item")
@@ -210,4 +282,12 @@ protected:
 	/** true пока лежит в мире как пикап; false после подбора / для held-визуала. */
 	UPROPERTY(Transient)
 	bool bIsWorldPickup = true;
+
+	float RepairBurnRemaining = 0.0f;
+	float RepairCooldownRemaining = 0.0f;
+	bool bRepairOverheated = false;
+	bool bRepairExhausted = false;
+	bool bRepairAiming = false;
+
+	void KeepUseMontage(APawn* User);
 };

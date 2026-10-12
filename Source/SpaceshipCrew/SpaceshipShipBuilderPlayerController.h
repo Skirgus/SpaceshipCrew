@@ -13,6 +13,10 @@ class SSpaceshipShipBuilderRoot;
 class UShipModuleCatalog;
 class UShipBlueprintSessionSubsystem;
 class AShipBuilderModulePreviewActor;
+class UInputAction;
+class UInputMappingContext;
+class UEnhancedInputComponent;
+struct FInputActionValue;
 
 /**
  * Конструктор корабля: ввод, черновик модулей, расчёт параметров и валидация T02b по автоматической цепочке.
@@ -23,6 +27,8 @@ class SPACESHIPCREW_API ASpaceshipShipBuilderPlayerController : public APlayerCo
 	GENERATED_BODY()
 
 public:
+	ASpaceshipShipBuilderPlayerController();
+
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void SetupInputComponent() override;
@@ -86,11 +92,15 @@ private:
 	void RotatePlacementRight();
 	void MovePlacementUp();
 	void MovePlacementDown();
+	void BuildShipBuilderInput();
+	void BindShipBuilderInput(UEnhancedInputComponent* Input);
+	void AddShipBuilderMappingContext();
+	void RemoveShipBuilderMappingContext();
+	void OnBuilderLook(const FInputActionValue& Value);
 	void OnRightMouseLookPressed();
 	void OnRightMouseLookReleased();
 	void OnSelectOrBeginDragPressed();
 	void OnEndDragReleased();
-	void UpdateRightMouseLook();
 	void UpdateModuleDrag();
 	void UpdateHoveredModuleUnderCursor();
 	bool TrySelectModuleUnderCursor();
@@ -118,7 +128,47 @@ private:
 	bool bDragMovementActivated = false;
 	FVector2D DragStartMousePos = FVector2D::ZeroVector;
 	bool bRightMouseLookActive = false;
-	FVector2D LastRightMousePos = FVector2D::ZeroVector;
+	bool bShipBuilderInputBound = false;
+	bool bShipBuilderMappingAdded = false;
+
+	UPROPERTY()
+	TObjectPtr<UInputMappingContext> ShipBuilderMappingContext;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> LookAction;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> OrbitAction;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> SelectAction;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> CatalogAction;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> ChecklistAction;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> ExitAction;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> CatalogPrevAction;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> CatalogNextAction;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> RotateRightAction;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> RotateLeftAction;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> MoveUpAction;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> MoveDownAction;
 	FName DraggedModuleInstanceId = NAME_None;
 	FName SelectedModuleInstanceId = NAME_None;
 	FName HoveredModuleInstanceId = NAME_None;

@@ -16,11 +16,21 @@
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "InputAction.h"
+#include "InputActionValue.h"
+#include "InputMappingContext.h"
+#include "InputModifiers.h"
+#include "InputTriggers.h"
+#include "InputCoreTypes.h"
+#include "GameFramework/InputSettings.h"
 #include "InputCoreTypes.h"
 #include "UObject/ConstructorHelpers.h"
 #include "UI/UsableEquipmentPromptWidget.h"
 #include "UI/CrewHotbarWidget.h"
 #include "UI/CrewInventoryWidget.h"
+#include "UI/RepairAimCrosshair.h"
 
 ASpaceshipCrewCharacter::ASpaceshipCrewCharacter()
 {
@@ -78,6 +88,8 @@ ASpaceshipCrewCharacter::ASpaceshipCrewCharacter()
 	{
 		SkelMesh->SetAnimInstanceClass(MannyAnim.Class);
 	}
+
+	BuildCrewInput();
 }
 
 void ASpaceshipCrewCharacter::BeginPlay()
@@ -107,6 +119,28 @@ void ASpaceshipCrewCharacter::BeginPlay()
 
 	EnsureInventoryWidgets();
 	ApplyCameraPitchLimits();
+	if (FollowCamera)
+	{
+		RestCameraFov = FollowCamera->FieldOfView;
+	}
+	if (UCharacterMovementComponent* Move = GetCharacterMovement())
+	{
+		RestWalkSpeed = Move->MaxWalkSpeed;
+	}
+	if (ASpaceshipCrewCharacter* Defaults = GetMutableDefault<ASpaceshipCrewCharacter>())
+	{
+		if (Defaults->ClearHoldTrigger)
+		{
+			Defaults->ClearHoldTrigger->HoldTimeThreshold = ClearActiveHoldSeconds;
+			Defaults->ClearHoldTrigger->bIsOneShot = true;
+		}
+	}
+}
+
+void ASpaceshipCrewCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	RemoveCrewMappingContext();
+	Super::EndPlay(EndPlayReason);
 }
 
 void ASpaceshipCrewCharacter::PossessedBy(AController* NewController)
@@ -116,12 +150,20 @@ void ASpaceshipCrewCharacter::PossessedBy(AController* NewController)
 	ApplyCameraPitchLimits();
 }
 
+void ASpaceshipCrewCharacter::UnPossessed()
+{
+	RemoveCrewMappingContext();
+	Super::UnPossessed();
+}
+
 void ASpaceshipCrewCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
-	(void)PlayerInputComponent;
-	// Enhanced Input — дефолт проекта; legacy BindAxis на нём ненадёжен.
-	// Игровой ввод читаем в Tick через APlayerController (WASD / мышь / E / I / 1-5).
+	if (UEnhancedInputComponent* EnhancedInput = Cast<UEnhancedInputComponent>(PlayerInputComponent))
+	{
+		BindCrewInput(EnhancedInput);
+		AddCrewMappingContext();
+	}
 }
 
 void ASpaceshipCrewCharacter::Tick(float DeltaSeconds)
@@ -193,128 +235,477 @@ bool ASpaceshipCrewCharacter::IsMovementLockedByEquipment() const
 
 void ASpaceshipCrewCharacter::PollGameplayInput(float DeltaSeconds)
 {
-	APlayerController* PC = Cast<APlayerController>(Controller);
-	if (!PC)
+	if (!Cast<APlayerController>(Controller))
 	{
 		return;
 	}
-
-	PollHotbarAndInventory(PC, DeltaSeconds);
 
 	const bool bInventoryOpen = Inventory && Inventory->IsInventoryOpen();
 	if (!bInventoryOpen)
 	{
-		float Forward = 0.0f;
-		float Right = 0.0f;
-		if (PC->IsInputKeyDown(EKeys::W) || PC->IsInputKeyDown(EKeys::Up))
-		{
-			Forward += 1.0f;
-		}
-		if (PC->IsInputKeyDown(EKeys::S) || PC->IsInputKeyDown(EKeys::Down))
-		{
-			Forward -= 1.0f;
-		}
-		if (PC->IsInputKeyDown(EKeys::D))
-		{
-			Right += 1.0f;
-		}
-		if (PC->IsInputKeyDown(EKeys::A))
-		{
-			Right -= 1.0f;
-		}
-
-		AUsableEquipment* Active = ActiveEquipment.Get();
-		const bool bUsing = Active && Active->IsInUseBy(this);
-		if (bUsing && Active->WantsMovementRedirect())
-		{
-			Active->NotifyRedirectedMove(FVector2D(Right, Forward));
-		}
-		else if (!bUsing || !Active->IsMovementLocked())
-		{
-			MoveForward(Forward);
-			MoveRight(Right);
-		}
-
-		if (!PC->bShowMouseCursor)
-		{
-			float MouseX = 0.0f;
-			float MouseY = 0.0f;
-			PC->GetInputMouseDelta(MouseX, MouseY);
-			AddControllerYawInput(MouseX);
-			AddControllerPitchInput(-MouseY);
-		}
-
-		PollHeldItemUse(PC);
+		PollHeldItemUse(DeltaSeconds);
 	}
-
-	if (PC->WasInputKeyJustPressed(EKeys::E) && !bInventoryOpen)
+	else
 	{
-		OnInteractPressed();
+		StopHeldPrimaryUse();
+		if (Inventory)
+		{
+			if (AEquippableItem* Held = Inventory->GetHeldItem())
+			{
+				Held->TickRepairIdle(DeltaSeconds);
+			}
+			UpdateRepairAim(Inventory->GetHeldItem(), DeltaSeconds);
+		}
 	}
 }
 
-void ASpaceshipCrewCharacter::PollHotbarAndInventory(APlayerController* PC, const float DeltaSeconds)
+void ASpaceshipCrewCharacter::StopHeldPrimaryUse()
 {
-	if (!PC || !Inventory)
+	if (AEquippableItem* Item = HeldPrimaryItem.Get())
+	{
+		Item->EndPrimaryUse(this);
+	}
+	HeldPrimaryItem = nullptr;
+}
+
+void ASpaceshipCrewCharacter::PollHeldItemUse(const float DeltaSeconds)
+{
+	if (!Inventory)
 	{
 		return;
 	}
 
-	if (PC->WasInputKeyJustPressed(EKeys::I))
+	if (Inventory->IsInventoryOpen())
 	{
-		Inventory->ToggleInventory();
-	}
-
-	static const FKey HotbarKeys[5] = {
-		EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five};
-	for (int32 Index = 0; Index < 5; ++Index)
-	{
-		if (PC->WasInputKeyJustPressed(HotbarKeys[Index]))
+		StopHeldPrimaryUse();
+		if (AEquippableItem* OpenHeld = Inventory->GetHeldItem())
 		{
-			Inventory->ActivateHotbarSlot(Index);
+			OpenHeld->TickRepairIdle(DeltaSeconds);
 		}
-	}
-
-	if (PC->IsInputKeyDown(EKeys::R) && !Inventory->IsInventoryOpen())
-	{
-		ClearActiveHoldTime += DeltaSeconds;
-		if (!bClearActiveTriggered && ClearActiveHoldTime >= ClearActiveHoldSeconds)
-		{
-			Inventory->ClearActiveSlot();
-			bClearActiveTriggered = true;
-		}
-	}
-	else
-	{
-		ClearActiveHoldTime = 0.0f;
-		bClearActiveTriggered = false;
-	}
-}
-
-void ASpaceshipCrewCharacter::PollHeldItemUse(APlayerController* PC)
-{
-	if (!PC || !Inventory || Inventory->IsInventoryOpen())
-	{
+		UpdateRepairAim(Inventory->GetHeldItem(), DeltaSeconds);
 		return;
 	}
 
 	AEquippableItem* Held = Inventory->GetHeldItem();
 	if (!Held)
 	{
+		StopHeldPrimaryUse();
+		UpdateRepairAim(nullptr, DeltaSeconds);
 		return;
 	}
 
-	if (PC->WasInputKeyJustPressed(EKeys::LeftMouseButton))
+	UpdateRepairAim(Held, DeltaSeconds);
+
+	if (Held->IsPrimaryUseHeld())
 	{
-		if (Held->CanPrimaryUse(this))
+		if (bPrimaryUseDown)
+		{
+			if (HeldPrimaryItem.Get() != Held)
+			{
+				StopHeldPrimaryUse();
+				if (Held->CanPrimaryUse(this))
+				{
+					Held->OnPrimaryUse(this);
+					HeldPrimaryItem = Held;
+				}
+			}
+			if (HeldPrimaryItem.Get() == Held)
+			{
+				Held->TickPrimaryUse(this, DeltaSeconds);
+				if (Held->ConsumeRepairExhausted())
+				{
+					StopHeldPrimaryUse();
+				}
+			}
+			else
+			{
+				Held->TickRepairIdle(DeltaSeconds);
+			}
+		}
+		else
+		{
+			StopHeldPrimaryUse();
+			Held->TickRepairIdle(DeltaSeconds);
+		}
+	}
+	else
+	{
+		StopHeldPrimaryUse();
+	}
+}
+
+void ASpaceshipCrewCharacter::UpdateRepairAim(AEquippableItem* Held, const float DeltaSeconds)
+{
+	const bool bWantsAim = Held
+		&& Held->AimsOnSecondaryHold()
+		&& bSecondaryDown
+		&& Inventory
+		&& !Inventory->IsInventoryOpen();
+
+	if (bWantsAim != bRepairAiming)
+	{
+		bRepairAiming = bWantsAim;
+		ApplyAimLocomotion(bWantsAim);
+		if (Held)
+		{
+			Held->SetRepairAiming(this, bWantsAim, HeldPrimaryItem.Get() == Held);
+		}
+	}
+	else if (bWantsAim && Held)
+	{
+		Held->SetRepairAiming(this, true, HeldPrimaryItem.Get() == Held);
+	}
+
+	BlendAimCamera(DeltaSeconds, bWantsAim);
+	SetAimCrosshairVisible(bWantsAim);
+}
+
+void ASpaceshipCrewCharacter::ApplyAimLocomotion(const bool bAiming)
+{
+	UCharacterMovementComponent* Move = GetCharacterMovement();
+	if (!Move)
+	{
+		return;
+	}
+
+	if (bAiming)
+	{
+		RestWalkSpeed = Move->MaxWalkSpeed;
+		Move->MaxWalkSpeed = FMath::Min(RestWalkSpeed, AimWalkSpeed);
+		bUseControllerRotationYaw = true;
+		Move->bOrientRotationToMovement = false;
+	}
+	else
+	{
+		Move->MaxWalkSpeed = RestWalkSpeed;
+		bUseControllerRotationYaw = false;
+		Move->bOrientRotationToMovement = true;
+	}
+}
+
+void ASpaceshipCrewCharacter::BlendAimCamera(const float DeltaSeconds, const bool bAiming)
+{
+	if (!CameraBoom || !FollowCamera)
+	{
+		return;
+	}
+
+	const float Speed = 10.0f;
+	const float TargetArm = bAiming ? AimArmLength : CameraArmLength;
+	const FVector TargetOffset = bAiming ? AimSocketOffset : CameraSocketOffset;
+	const float TargetFov = bAiming ? AimFov : RestCameraFov;
+	CameraBoom->TargetArmLength = FMath::FInterpTo(CameraBoom->TargetArmLength, TargetArm, DeltaSeconds, Speed);
+	CameraBoom->SocketOffset = FMath::VInterpTo(CameraBoom->SocketOffset, TargetOffset, DeltaSeconds, Speed);
+	FollowCamera->SetFieldOfView(FMath::FInterpTo(FollowCamera->FieldOfView, TargetFov, DeltaSeconds, Speed));
+}
+
+void ASpaceshipCrewCharacter::SetAimCrosshairVisible(const bool bVisible)
+{
+	if (bVisible)
+	{
+		if (!AimCrosshair)
+		{
+			if (APlayerController* PC = Cast<APlayerController>(GetController()))
+			{
+				AimCrosshair = CreateWidget<URepairAimCrosshair>(PC, URepairAimCrosshair::StaticClass());
+				if (AimCrosshair)
+				{
+					AimCrosshair->AddToViewport(30);
+					AimCrosshair->SetAnchorsInViewport(FAnchors(0.0f, 0.0f, 1.0f, 1.0f));
+					AimCrosshair->SetAlignmentInViewport(FVector2D::ZeroVector);
+					AimCrosshair->SetVisibility(ESlateVisibility::HitTestInvisible);
+				}
+			}
+		}
+		else
+		{
+			AimCrosshair->SetVisibility(ESlateVisibility::HitTestInvisible);
+		}
+	}
+	else if (AimCrosshair)
+	{
+		AimCrosshair->SetVisibility(ESlateVisibility::Collapsed);
+	}
+}
+
+void ASpaceshipCrewCharacter::BuildCrewInput()
+{
+	auto MakeDigital = [this](const TCHAR* Name) -> UInputAction*
+	{
+		UInputAction* Action = CreateDefaultSubobject<UInputAction>(Name);
+		Action->ValueType = EInputActionValueType::Boolean;
+		return Action;
+	};
+
+	MoveAction = CreateDefaultSubobject<UInputAction>(TEXT("IA_Move"));
+	MoveAction->ValueType = EInputActionValueType::Axis2D;
+	LookAction = CreateDefaultSubobject<UInputAction>(TEXT("IA_Look"));
+	LookAction->ValueType = EInputActionValueType::Axis2D;
+
+	InteractAction = MakeDigital(TEXT("IA_Interact"));
+	InventoryAction = MakeDigital(TEXT("IA_Inventory"));
+	ClearActiveAction = MakeDigital(TEXT("IA_ClearActive"));
+	PrimaryUseAction = MakeDigital(TEXT("IA_PrimaryUse"));
+	SecondaryAction = MakeDigital(TEXT("IA_Secondary"));
+
+	CrewMappingContext = CreateDefaultSubobject<UInputMappingContext>(TEXT("IMC_Crew"));
+	if (!CrewMappingContext->GetMappings().IsEmpty())
+	{
+		return;
+	}
+
+	UInputModifierNegate* Negate = CreateDefaultSubobject<UInputModifierNegate>(TEXT("Mod_Negate"));
+	UInputModifierSwizzleAxis* SwizzleY = CreateDefaultSubobject<UInputModifierSwizzleAxis>(TEXT("Mod_SwizzleY"));
+	SwizzleY->Order = EInputAxisSwizzle::YXZ;
+
+	CrewMappingContext->MapKey(MoveAction, EKeys::D);
+	CrewMappingContext->MapKey(MoveAction, EKeys::A).Modifiers.Add(Negate);
+	CrewMappingContext->MapKey(MoveAction, EKeys::W).Modifiers.Add(SwizzleY);
+	CrewMappingContext->MapKey(MoveAction, EKeys::Up).Modifiers.Add(SwizzleY);
+	FEnhancedActionKeyMapping& MoveBack = CrewMappingContext->MapKey(MoveAction, EKeys::S);
+	MoveBack.Modifiers.Add(Negate);
+	MoveBack.Modifiers.Add(SwizzleY);
+	FEnhancedActionKeyMapping& MoveDown = CrewMappingContext->MapKey(MoveAction, EKeys::Down);
+	MoveDown.Modifiers.Add(Negate);
+	MoveDown.Modifiers.Add(SwizzleY);
+
+	// 0.07 — чувствительность MouseX/MouseY из DefaultInput.ini. Enhanced Input берёт сырую дельту.
+	UInputModifierScalar* LookX = CreateDefaultSubobject<UInputModifierScalar>(TEXT("Mod_LookX"));
+	LookX->Scalar = FVector(0.07, 0.07, 0.0);
+	UInputModifierScalar* LookY = CreateDefaultSubobject<UInputModifierScalar>(TEXT("Mod_LookY"));
+	LookY->Scalar = FVector(-0.07, -0.07, 0.0);
+	UInputModifierSwizzleAxis* LookSwizzle = CreateDefaultSubobject<UInputModifierSwizzleAxis>(TEXT("Mod_LookSwizzle"));
+	LookSwizzle->Order = EInputAxisSwizzle::YXZ;
+	CrewMappingContext->MapKey(LookAction, EKeys::MouseX).Modifiers.Add(LookX);
+	FEnhancedActionKeyMapping& MouseY = CrewMappingContext->MapKey(LookAction, EKeys::MouseY);
+	MouseY.Modifiers.Add(LookY);
+	MouseY.Modifiers.Add(LookSwizzle);
+
+	CrewMappingContext->MapKey(InteractAction, EKeys::E);
+	CrewMappingContext->MapKey(InventoryAction, EKeys::I);
+	CrewMappingContext->MapKey(PrimaryUseAction, EKeys::LeftMouseButton);
+	CrewMappingContext->MapKey(SecondaryAction, EKeys::RightMouseButton);
+
+	ClearHoldTrigger = CreateDefaultSubobject<UInputTriggerHold>(TEXT("Trigger_ClearHold"));
+	ClearHoldTrigger->HoldTimeThreshold = ClearActiveHoldSeconds;
+	ClearHoldTrigger->bIsOneShot = true;
+	CrewMappingContext->MapKey(ClearActiveAction, EKeys::R).Triggers.Add(ClearHoldTrigger);
+
+	static const FKey HotbarKeys[5] = {
+		EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five};
+	HotbarActions.Reset();
+	for (int32 Index = 0; Index < 5; ++Index)
+	{
+		UInputAction* Action = CreateDefaultSubobject<UInputAction>(*FString::Printf(TEXT("IA_Hotbar%d"), Index + 1));
+		Action->ValueType = EInputActionValueType::Boolean;
+		HotbarActions.Add(Action);
+		CrewMappingContext->MapKey(Action, HotbarKeys[Index]);
+	}
+}
+
+void ASpaceshipCrewCharacter::BindCrewInput(UEnhancedInputComponent* Input)
+{
+	const ASpaceshipCrewCharacter* Defaults = GetDefault<ASpaceshipCrewCharacter>();
+	if (!Input || !Defaults || bCrewInputBound)
+	{
+		return;
+	}
+	bCrewInputBound = true;
+
+	Input->BindAction(Defaults->MoveAction, ETriggerEvent::Triggered, this, &ASpaceshipCrewCharacter::OnMove);
+	Input->BindAction(Defaults->LookAction, ETriggerEvent::Triggered, this, &ASpaceshipCrewCharacter::OnLook);
+	Input->BindAction(Defaults->InteractAction, ETriggerEvent::Started, this, &ASpaceshipCrewCharacter::OnInteractAction);
+	Input->BindAction(Defaults->InventoryAction, ETriggerEvent::Started, this, &ASpaceshipCrewCharacter::OnInventoryAction);
+	Input->BindAction(Defaults->ClearActiveAction, ETriggerEvent::Triggered, this, &ASpaceshipCrewCharacter::OnClearActiveAction);
+	Input->BindAction(Defaults->PrimaryUseAction, ETriggerEvent::Started, this, &ASpaceshipCrewCharacter::OnPrimaryUseStarted);
+	Input->BindAction(Defaults->PrimaryUseAction, ETriggerEvent::Triggered, this, &ASpaceshipCrewCharacter::OnPrimaryUseTriggered);
+	Input->BindAction(Defaults->PrimaryUseAction, ETriggerEvent::Completed, this, &ASpaceshipCrewCharacter::OnPrimaryUseCompleted);
+	Input->BindAction(Defaults->PrimaryUseAction, ETriggerEvent::Canceled, this, &ASpaceshipCrewCharacter::OnPrimaryUseCompleted);
+	Input->BindAction(Defaults->SecondaryAction, ETriggerEvent::Started, this, &ASpaceshipCrewCharacter::OnSecondaryStarted);
+	Input->BindAction(Defaults->SecondaryAction, ETriggerEvent::Triggered, this, &ASpaceshipCrewCharacter::OnSecondaryTriggered);
+	Input->BindAction(Defaults->SecondaryAction, ETriggerEvent::Completed, this, &ASpaceshipCrewCharacter::OnSecondaryCompleted);
+	Input->BindAction(Defaults->SecondaryAction, ETriggerEvent::Canceled, this, &ASpaceshipCrewCharacter::OnSecondaryCompleted);
+
+	for (int32 Index = 0; Index < Defaults->HotbarActions.Num(); ++Index)
+	{
+		Input->BindAction(Defaults->HotbarActions[Index], ETriggerEvent::Started, this, &ASpaceshipCrewCharacter::OnHotbarAction, Index);
+	}
+}
+
+void ASpaceshipCrewCharacter::AddCrewMappingContext()
+{
+	const ASpaceshipCrewCharacter* Defaults = GetDefault<ASpaceshipCrewCharacter>();
+	if (bCrewMappingAdded || !Defaults || !Defaults->CrewMappingContext)
+	{
+		return;
+	}
+
+	const APlayerController* PC = Cast<APlayerController>(GetController());
+	ULocalPlayer* LocalPlayer = PC ? PC->GetLocalPlayer() : nullptr;
+	if (!LocalPlayer)
+	{
+		return;
+	}
+
+	if (UEnhancedInputLocalPlayerSubsystem* Subsystem = LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>())
+	{
+		Subsystem->AddMappingContext(Defaults->CrewMappingContext, 0);
+		bCrewMappingAdded = true;
+	}
+}
+
+void ASpaceshipCrewCharacter::RemoveCrewMappingContext()
+{
+	const ASpaceshipCrewCharacter* Defaults = GetDefault<ASpaceshipCrewCharacter>();
+	if (!bCrewMappingAdded || !Defaults || !Defaults->CrewMappingContext)
+	{
+		return;
+	}
+
+	const APlayerController* PC = Cast<APlayerController>(GetController());
+	ULocalPlayer* LocalPlayer = PC ? PC->GetLocalPlayer() : nullptr;
+	if (LocalPlayer)
+	{
+		if (UEnhancedInputLocalPlayerSubsystem* Subsystem = LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>())
+		{
+			Subsystem->RemoveMappingContext(Defaults->CrewMappingContext);
+		}
+	}
+	bCrewMappingAdded = false;
+}
+
+void ASpaceshipCrewCharacter::OnMove(const FInputActionValue& Value)
+{
+	if (Inventory && Inventory->IsInventoryOpen())
+	{
+		return;
+	}
+
+	const FVector2D Move = Value.Get<FVector2D>();
+	AUsableEquipment* Active = ActiveEquipment.Get();
+	const bool bUsing = Active && Active->IsInUseBy(this);
+	if (bUsing && Active->WantsMovementRedirect())
+	{
+		Active->NotifyRedirectedMove(Move);
+	}
+	else if (!bUsing || !Active->IsMovementLocked())
+	{
+		MoveForward(Move.Y);
+		MoveRight(Move.X);
+	}
+}
+
+void ASpaceshipCrewCharacter::OnLook(const FInputActionValue& Value)
+{
+	if (Inventory && Inventory->IsInventoryOpen())
+	{
+		return;
+	}
+
+	const APlayerController* PC = Cast<APlayerController>(Controller);
+	if (!PC || PC->bShowMouseCursor)
+	{
+		return;
+	}
+
+	const FVector2D Look = Value.Get<FVector2D>();
+	float FovScale = 1.0f;
+	if (const UInputSettings* Settings = GetDefault<UInputSettings>())
+	{
+		if (Settings->bEnableFOVScaling && PC->PlayerCameraManager)
+		{
+			FovScale = Settings->FOVScale * PC->PlayerCameraManager->GetFOVAngle();
+		}
+	}
+	AddControllerYawInput(Look.X * FovScale);
+	AddControllerPitchInput(Look.Y * FovScale);
+}
+
+void ASpaceshipCrewCharacter::OnInteractAction()
+{
+	if (Inventory && Inventory->IsInventoryOpen())
+	{
+		return;
+	}
+	OnInteractPressed();
+}
+
+void ASpaceshipCrewCharacter::OnInventoryAction()
+{
+	if (Inventory)
+	{
+		Inventory->ToggleInventory();
+	}
+}
+
+void ASpaceshipCrewCharacter::OnClearActiveAction()
+{
+	if (!Inventory || Inventory->IsInventoryOpen())
+	{
+		return;
+	}
+	Inventory->ClearActiveSlot();
+}
+
+void ASpaceshipCrewCharacter::OnPrimaryUseStarted()
+{
+	bPrimaryUseDown = true;
+	if (!Inventory || Inventory->IsInventoryOpen())
+	{
+		return;
+	}
+
+	if (AEquippableItem* Held = Inventory->GetHeldItem())
+	{
+		if (!Held->IsPrimaryUseHeld() && Held->CanPrimaryUse(this))
 		{
 			Held->OnPrimaryUse(this);
 		}
 	}
+}
 
-	if (PC->WasInputKeyJustPressed(EKeys::RightMouseButton) && Held->SupportsSecondaryAction())
+void ASpaceshipCrewCharacter::OnPrimaryUseTriggered()
+{
+	bPrimaryUseDown = true;
+}
+
+void ASpaceshipCrewCharacter::OnPrimaryUseCompleted()
+{
+	bPrimaryUseDown = false;
+}
+
+void ASpaceshipCrewCharacter::OnSecondaryStarted()
+{
+	bSecondaryDown = true;
+	if (!Inventory || Inventory->IsInventoryOpen())
 	{
-		Held->OnSecondaryUse(this);
+		return;
+	}
+
+	if (AEquippableItem* Held = Inventory->GetHeldItem())
+	{
+		if (!Held->AimsOnSecondaryHold() && Held->SupportsSecondaryAction())
+		{
+			Held->OnSecondaryUse(this);
+		}
+	}
+}
+
+void ASpaceshipCrewCharacter::OnSecondaryTriggered()
+{
+	bSecondaryDown = true;
+}
+
+void ASpaceshipCrewCharacter::OnSecondaryCompleted()
+{
+	bSecondaryDown = false;
+}
+
+void ASpaceshipCrewCharacter::OnHotbarAction(const int32 Index)
+{
+	if (Inventory)
+	{
+		Inventory->ActivateHotbarSlot(Index);
 	}
 }
 

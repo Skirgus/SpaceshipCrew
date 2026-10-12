@@ -6,10 +6,13 @@
 #include "Components/BoxComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "CollisionQueryParams.h"
+#include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "InventoryComponent.h"
+#include "ModuleDamage.h"
 #include "NiagaraComponent.h"
 #include "NiagaraSystem.h"
 #include "Components/PointLightComponent.h"
@@ -80,6 +83,13 @@ AEquippableItem::AEquippableItem()
 void AEquippableItem::BeginPlay()
 {
 	Super::BeginPlay();
+	if (bRepairsModuleDamage)
+	{
+		bAimsOnSecondaryHold = true;
+		RepairBurnRemaining = FMath::Max(0.1f, RepairBurnSeconds);
+		RepairCooldownRemaining = 0.0f;
+		bRepairOverheated = false;
+	}
 
 	if (AnimatedMesh && AnimatedMesh->GetSkeletalMeshAsset())
 	{
@@ -442,7 +452,121 @@ void AEquippableItem::OnUnequipped_Implementation(APawn* User)
 
 bool AEquippableItem::CanPrimaryUse_Implementation(APawn* User) const
 {
-	return User != nullptr;
+	if (!User || bRepairOverheated)
+	{
+		return false;
+	}
+	if (bRepairsModuleDamage && RepairBurnRemaining <= 0.0f)
+	{
+		return false;
+	}
+	return true;
+}
+
+bool AEquippableItem::AdvanceRepairDuty(
+	float& BurnRemaining,
+	float& CooldownRemaining,
+	bool& bOverheated,
+	const float DeltaSeconds,
+	const bool bBurning,
+	const float BurnSeconds,
+	const float CooldownSeconds)
+{
+	if (bOverheated)
+	{
+		CooldownRemaining = FMath::Max(0.0f, CooldownRemaining - FMath::Max(0.0f, DeltaSeconds));
+		if (CooldownRemaining <= 0.0f)
+		{
+			bOverheated = false;
+			BurnRemaining = FMath::Max(0.1f, BurnSeconds);
+		}
+		return false;
+	}
+
+	if (!bBurning || DeltaSeconds <= 0.0f)
+	{
+		return false;
+	}
+
+	BurnRemaining = FMath::Max(0.0f, BurnRemaining - DeltaSeconds);
+	if (BurnRemaining <= KINDA_SMALL_NUMBER)
+	{
+		BurnRemaining = 0.0f;
+		bOverheated = true;
+		CooldownRemaining = FMath::Max(0.1f, CooldownSeconds);
+		return true;
+	}
+	return false;
+}
+
+void AEquippableItem::TickRepairIdle(const float DeltaSeconds)
+{
+	if (!bRepairsModuleDamage)
+	{
+		return;
+	}
+	AdvanceRepairDuty(
+		RepairBurnRemaining,
+		RepairCooldownRemaining,
+		bRepairOverheated,
+		DeltaSeconds,
+		false,
+		RepairBurnSeconds,
+		RepairCooldownSeconds);
+}
+
+bool AEquippableItem::ConsumeRepairExhausted()
+{
+	const bool bExhausted = bRepairExhausted;
+	bRepairExhausted = false;
+	return bExhausted;
+}
+
+void AEquippableItem::ConfigureAsHeldRepairTool(const float TraceDistance)
+{
+	bPrimaryUseIsHeld = true;
+	bRepairsModuleDamage = true;
+	RepairTraceDistance = FMath::Max(10.0f, TraceDistance);
+	RepairBurnSeconds = 6.25f;
+	RepairCooldownSeconds = 6.25f;
+	bAimsOnSecondaryHold = true;
+	bSupportsSecondaryAction = true;
+}
+
+void AEquippableItem::SetRepairAiming(APawn* User, const bool bAiming, const bool bPrimaryActive)
+{
+	if (!AimsOnSecondaryHold())
+	{
+		return;
+	}
+
+	if (bRepairAiming == bAiming)
+	{
+		if (bAiming && !bPrimaryActive)
+		{
+			KeepUseMontage(User);
+		}
+		return;
+	}
+
+	bRepairAiming = bAiming;
+	if (bAiming)
+	{
+		ApplyHeldOrient(true);
+		if (!bPrimaryActive)
+		{
+			PlayCharacterMontage(User, CharacterUseMontage);
+		}
+	}
+	else if (!bPrimaryActive)
+	{
+		ApplyHeldOrient(false);
+		if (User)
+		{
+			StopCharacterMontage(User, CharacterUseMontage);
+			PlayCharacterMontage(User, CharacterEquipMontage);
+		}
+	}
 }
 
 void AEquippableItem::OnPrimaryUse_Implementation(APawn* User)
@@ -452,7 +576,7 @@ void AEquippableItem::OnPrimaryUse_Implementation(APawn* User)
 	if (CharacterUseMontage)
 	{
 		PlayCharacterMontage(User, CharacterUseMontage);
-		if (CharacterEquipMontage && GetWorld())
+		if (!bPrimaryUseIsHeld && CharacterEquipMontage && GetWorld())
 		{
 			const float RestoreAfter = FMath::Max(0.2f, CharacterUseMontage->GetPlayLength());
 			GetWorld()->GetTimerManager().ClearTimer(RestoreEquipMontageTimerHandle);
@@ -464,11 +588,98 @@ void AEquippableItem::OnPrimaryUse_Implementation(APawn* User)
 				false);
 		}
 	}
-	else
+	else if (!bPrimaryUseIsHeld)
 	{
 		PlayCharacterMontage(User, CharacterEquipMontage);
 	}
 	ActivatePrimaryUseVFX();
+}
+
+void AEquippableItem::TickPrimaryUse_Implementation(APawn* User, const float DeltaSeconds)
+{
+	if (!bRepairsModuleDamage || !User || DeltaSeconds <= 0.0f)
+	{
+		return;
+	}
+
+	if (bRepairOverheated || RepairBurnRemaining <= 0.0f)
+	{
+		bRepairExhausted = true;
+		return;
+	}
+
+	const float WorkTime = FMath::Min(DeltaSeconds, RepairBurnRemaining);
+	KeepUseMontage(User);
+	if (UseFlameMesh && UseFlameMesh->GetStaticMesh())
+	{
+		UseFlameMesh->SetHiddenInGame(false);
+		UseFlameMesh->SetVisibility(true);
+	}
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	FVector ViewLocation = User->GetPawnViewLocation();
+	FVector ViewForward = User->GetControlRotation().Vector();
+	if (APlayerController* PC = Cast<APlayerController>(User->GetController()))
+	{
+		FRotator ViewRotation;
+		PC->GetPlayerViewPoint(ViewLocation, ViewRotation);
+		ViewForward = ViewRotation.Vector();
+	}
+
+	const float ReachPastPawn = FVector::Dist(ViewLocation, User->GetPawnViewLocation()) + RepairTraceDistance;
+	const FVector TraceEnd = ViewLocation + ViewForward * ReachPastPawn;
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(RepairTorchTrace), false, User);
+	Params.AddIgnoredActor(this);
+	Params.AddIgnoredActor(User);
+
+	FHitResult Hit;
+	if (World->LineTraceSingleByChannel(Hit, ViewLocation, TraceEnd, ECC_Visibility, Params))
+	{
+		if (AModuleDamage* Damage = Cast<AModuleDamage>(Hit.GetActor()))
+		{
+			Damage->ApplyRepair(WorkTime);
+		}
+	}
+
+	if (AdvanceRepairDuty(
+			RepairBurnRemaining,
+			RepairCooldownRemaining,
+			bRepairOverheated,
+			WorkTime,
+			true,
+			RepairBurnSeconds,
+			RepairCooldownSeconds))
+	{
+		bRepairExhausted = true;
+	}
+}
+
+void AEquippableItem::EndPrimaryUse_Implementation(APawn* User)
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(RestoreEquipMontageTimerHandle);
+	}
+	DeactivatePrimaryUseVFX();
+	if (bRepairAiming)
+	{
+		ApplyHeldOrient(true);
+		KeepUseMontage(User);
+		return;
+	}
+
+	ApplyHeldOrient(false);
+	if (User)
+	{
+		StopCharacterMontage(User, CharacterUseMontage);
+		PlayCharacterMontage(User, CharacterEquipMontage);
+	}
 }
 
 void AEquippableItem::RestoreEquipMontageAfterUse()
@@ -517,14 +728,17 @@ void AEquippableItem::ActivatePrimaryUseVFX()
 		UseFlameMesh->SetVisibility(true);
 	}
 
-	if (UWorld* World = GetWorld())
+	if (!bPrimaryUseIsHeld)
 	{
-		World->GetTimerManager().SetTimer(
-			PrimaryUseVFXTimerHandle,
-			this,
-			&AEquippableItem::DeactivatePrimaryUseVFX,
-			FMath::Max(0.05f, PrimaryUseVFXDuration),
-			false);
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().SetTimer(
+				PrimaryUseVFXTimerHandle,
+				this,
+				&AEquippableItem::DeactivatePrimaryUseVFX,
+				FMath::Max(0.05f, PrimaryUseVFXDuration),
+				false);
+		}
 	}
 }
 
@@ -598,6 +812,36 @@ void AEquippableItem::PlayCharacterMontage(APawn* User, UAnimMontage* Montage) c
 			if (UAnimInstance* CharacterAnim = Mesh->GetAnimInstance())
 			{
 				CharacterAnim->Montage_Play(Montage);
+				if (bPrimaryUseIsHeld && Montage == CharacterUseMontage && Montage->GetNumSections() > 0)
+				{
+					const FName Section = Montage->GetSectionName(0);
+					if (!Section.IsNone())
+					{
+						CharacterAnim->Montage_SetNextSection(Section, Section, Montage);
+					}
+				}
+			}
+		}
+	}
+}
+
+void AEquippableItem::KeepUseMontage(APawn* User)
+{
+	if (!CharacterUseMontage)
+	{
+		return;
+	}
+
+	if (ACharacter* Character = Cast<ACharacter>(User))
+	{
+		if (USkeletalMeshComponent* Mesh = Character->GetMesh())
+		{
+			if (UAnimInstance* CharacterAnim = Mesh->GetAnimInstance())
+			{
+				if (!CharacterAnim->Montage_IsPlaying(CharacterUseMontage))
+				{
+					PlayCharacterMontage(User, CharacterUseMontage);
+				}
 			}
 		}
 	}

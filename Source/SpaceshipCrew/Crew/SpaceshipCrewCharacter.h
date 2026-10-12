@@ -12,6 +12,11 @@ class AUsableEquipment;
 class UInventoryComponent;
 class UCrewHotbarWidget;
 class UCrewInventoryWidget;
+class UInputAction;
+class UInputMappingContext;
+class UInputTriggerHold;
+class UEnhancedInputComponent;
+struct FInputActionValue;
 
 /**
  * Пеший персонаж экипажа (3-е лицо): движение, оборудование, инвентарь.
@@ -27,7 +32,9 @@ public:
 
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void PossessedBy(AController* NewController) override;
+	virtual void UnPossessed() override;
 	virtual void Tick(float DeltaSeconds) override;
 
 	/** Виджет подсказки «E». Пустой класс — стандартный C++ виджет. */
@@ -72,8 +79,29 @@ protected:
 	void EnsurePromptWidget();
 	void EnsureInventoryWidgets();
 	void RefreshInteractPrompt();
-	void PollHeldItemUse(APlayerController* PC);
-	void PollHotbarAndInventory(APlayerController* PC, float DeltaSeconds);
+	void PollHeldItemUse(float DeltaSeconds);
+	void StopHeldPrimaryUse();
+	void UpdateRepairAim(class AEquippableItem* Held, float DeltaSeconds);
+	void ApplyAimLocomotion(bool bAiming);
+	void BlendAimCamera(float DeltaSeconds, bool bAiming);
+	void SetAimCrosshairVisible(bool bVisible);
+
+	void BuildCrewInput();
+	void BindCrewInput(UEnhancedInputComponent* Input);
+	void AddCrewMappingContext();
+	void RemoveCrewMappingContext();
+	void OnMove(const FInputActionValue& Value);
+	void OnLook(const FInputActionValue& Value);
+	void OnInteractAction();
+	void OnInventoryAction();
+	void OnClearActiveAction();
+	void OnPrimaryUseStarted();
+	void OnPrimaryUseTriggered();
+	void OnPrimaryUseCompleted();
+	void OnSecondaryStarted();
+	void OnSecondaryTriggered();
+	void OnSecondaryCompleted();
+	void OnHotbarAction(int32 Index);
 
 	/** Оборудование, которое сейчас использует этот персонаж. */
 	UPROPERTY(Transient)
@@ -119,6 +147,20 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Crew|Camera", meta = (ClampMin = "0.1", ClampMax = "30"))
 	float CameraCollisionLagSpeed = 8.0f;
 
+	/** Длина пружины, пока зажата ПКМ у горелки. Короче обычных 280, но не у самого плеча. */
+	UPROPERTY(EditAnywhere, Category = "Crew|Camera", meta = (ClampMin = "40"))
+	float AimArmLength = 160.0f;
+
+	/** Смещение камеры в прицеливании: чуть вперёд и к правому плечу. */
+	UPROPERTY(EditAnywhere, Category = "Crew|Camera")
+	FVector AimSocketOffset = FVector(20.0f, 44.0f, 14.0f);
+
+	UPROPERTY(EditAnywhere, Category = "Crew|Camera", meta = (ClampMin = "40", ClampMax = "90"))
+	float AimFov = 68.0f;
+
+	UPROPERTY(EditAnywhere, Category = "Crew|Camera", meta = (ClampMin = "50"))
+	float AimWalkSpeed = 220.0f;
+
 	UPROPERTY(EditAnywhere, Category = "Crew|Inventory")
 	float ClearActiveHoldSeconds = 0.4f;
 
@@ -126,6 +168,48 @@ protected:
 	void ClampControlPitch();
 	static float NormalizePitchDegrees(float Pitch);
 
-	float ClearActiveHoldTime = 0.0f;
-	bool bClearActiveTriggered = false;
+	/** Предмет, у которого сейчас зажато применение. */
+	UPROPERTY(Transient)
+	TWeakObjectPtr<class AEquippableItem> HeldPrimaryItem;
+
+	float RestCameraFov = 90.0f;
+	float RestWalkSpeed = 450.0f;
+	bool bRepairAiming = false;
+	bool bPrimaryUseDown = false;
+	bool bSecondaryDown = false;
+	bool bCrewInputBound = false;
+	bool bCrewMappingAdded = false;
+
+	UPROPERTY()
+	TObjectPtr<UInputMappingContext> CrewMappingContext;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> MoveAction;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> LookAction;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> InteractAction;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> InventoryAction;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> ClearActiveAction;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> PrimaryUseAction;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> SecondaryAction;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UInputAction>> HotbarActions;
+
+	UPROPERTY()
+	TObjectPtr<UInputTriggerHold> ClearHoldTrigger;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class URepairAimCrosshair> AimCrosshair;
 };

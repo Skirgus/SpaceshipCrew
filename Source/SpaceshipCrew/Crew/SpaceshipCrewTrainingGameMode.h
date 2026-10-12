@@ -34,11 +34,16 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Training|Items")
 	TSoftClassPtr<class AEquippableItem> DemoPickupItemClass;
 
+	/** Пробоина в инженерном отсеке. Пусто — не спавнить. */
+	UPROPERTY(EditDefaultsOnly, Category = "Training|Damage")
+	TSoftClassPtr<class AModuleDamage> TrainingBreachClass;
+
 protected:
 	void EnsureTrainingLayout();
 	bool SpawnTrainingShipHull();
 	void PlaceTrainingPropsAround(const FVector& EngineeringCenter);
 	void SpawnDemoPickupNearStart();
+	void SpawnTrainingBreach(const FVector& ModuleCenter, const FVector& ModuleHalfExtent);
 
 	UPROPERTY(Transient)
 	TObjectPtr<AActor> TrainingPlayerStart = nullptr;

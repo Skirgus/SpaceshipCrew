@@ -1,6 +1,7 @@
 #include "SpaceshipCrewTrainingGameMode.h"
 
 #include "EquippableItem.h"
+#include "ModuleDamage.h"
 #include "ShipBuilder/ShipBlueprintRegistry.h"
 #include "ShipBuilder/ShipBlueprintTypes.h"
 #include "ShipBuilder/ShipBuilderDomainGlue.h"
@@ -115,6 +116,8 @@ ASpaceshipCrewTrainingGameMode::ASpaceshipCrewTrainingGameMode()
 	PlayerControllerClass = ASpaceshipCrewTrainingPlayerController::StaticClass();
 	DemoPickupItemClass = TSoftClassPtr<AEquippableItem>(
 		FSoftObjectPath(TEXT("/Game/Blueprints/Items/BP_RepairTorch.BP_RepairTorch_C")));
+	TrainingBreachClass = TSoftClassPtr<AModuleDamage>(
+		FSoftObjectPath(TEXT("/Game/Blueprints/Damage/BP_HullBreach.BP_HullBreach_C")));
 }
 
 void ASpaceshipCrewTrainingGameMode::InitGame(
@@ -177,6 +180,11 @@ void ASpaceshipCrewTrainingGameMode::SpawnDemoPickupNearStart()
 		UE_LOG(LogTemp, Warning, TEXT("EngineerTraining: demo pickup class missing (%s)"),
 			*DemoPickupItemClass.ToString());
 		return;
+	}
+
+	if (AEquippableItem* Defaults = Cast<AEquippableItem>(ItemClass->GetDefaultObject()))
+	{
+		Defaults->ConfigureAsHeldRepairTool();
 	}
 
 	const FVector SpawnLoc = TrainingSpawnTransform.GetLocation()
@@ -271,6 +279,7 @@ bool ASpaceshipCrewTrainingGameMode::SpawnTrainingShipHull()
 	}
 
 	EngineeringModuleCenter = FVector(200.0f, 200.0f, 150.0f);
+	FVector EngineeringHalfExtent(400.0f, 400.0f, 200.0f);
 	for (const FShipBuilderPlacedModule& Placed : Document.ModuleLayout.PlacedModules)
 	{
 		if (Placed.InstanceId != EngineeringModuleInstanceId)
@@ -279,14 +288,18 @@ bool ASpaceshipCrewTrainingGameMode::SpawnTrainingShipHull()
 		}
 		if (const UShipModuleDefinition* Def = Catalog->FindModuleById(Placed.ModuleId))
 		{
-			EngineeringModuleCenter = SpaceshipCrew_ComputeModuleWorldCenter(
+			const FShipBuilderModuleWorldPlacement Placement = SpaceshipCrew_BuildModuleWorldPlacement(
 				Placed,
 				*Def,
 				ShipBuilderGrid::PanelUnitXY,
 				ShipBuilderGrid::PanelUnitZ);
+			EngineeringModuleCenter = Placement.Center;
+			EngineeringHalfExtent = Placement.HalfExtent;
 		}
 		break;
 	}
+
+	SpawnTrainingBreach(EngineeringModuleCenter, EngineeringHalfExtent);
 
 	const float FloorWorldZ = EngineeringModuleCenter.Z + FloorTopLocalZ;
 	TrainingSpawnTransform = FTransform(
@@ -298,6 +311,56 @@ bool ASpaceshipCrewTrainingGameMode::SpawnTrainingShipHull()
 		Document.ModuleLayout.PlacedModules.Num(),
 		*EngineeringModuleCenter.ToString());
 	return true;
+}
+
+void ASpaceshipCrewTrainingGameMode::SpawnTrainingBreach(
+	const FVector& ModuleCenter,
+	const FVector& ModuleHalfExtent)
+{
+	UWorld* World = GetWorld();
+	if (!World || !TrainingHull)
+	{
+		return;
+	}
+
+	UClass* BreachClass = TrainingBreachClass.LoadSynchronous();
+	if (!BreachClass)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("EngineerTraining: hull breach blueprint missing (%s), using AHullBreach"),
+			*TrainingBreachClass.ToString());
+		BreachClass = AHullBreach::StaticClass();
+	}
+
+	// Правая стена коридора глухая (двери на Front/Back). Пластина 20 см, центр на 10 см от края клетки.
+	// Дыра на внутренней грани, на 3 см в комнату, примерно на уровне груди.
+	const float InnerFaceY = ModuleHalfExtent.Y - 20.0f;
+	const FVector Location(
+		ModuleCenter.X - 90.0f,
+		ModuleCenter.Y + InnerFaceY - 3.0f,
+		ModuleCenter.Z - 30.0f);
+	const FTransform SpawnTransform(FRotator::ZeroRotator, Location);
+
+	FActorSpawnParameters Params;
+	Params.Owner = TrainingHull;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AModuleDamage* Breach = World->SpawnActorDeferred<AModuleDamage>(
+		BreachClass,
+		SpawnTransform,
+		TrainingHull,
+		nullptr,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (!Breach)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("EngineerTraining: failed to spawn hull breach"));
+		return;
+	}
+
+	Breach->Configure(EngineeringModuleInstanceId, 5);
+	UGameplayStatics::FinishSpawningActor(Breach, SpawnTransform);
+	Breach->AttachToActor(TrainingHull, FAttachmentTransformRules::KeepWorldTransform);
+	UE_LOG(LogTemp, Log, TEXT("EngineerTraining: hull breach severity 5 at %s in %s"),
+		*Location.ToString(),
+		*EngineeringModuleInstanceId.ToString());
 }
 
 void ASpaceshipCrewTrainingGameMode::PlaceTrainingPropsAround(const FVector& EngineeringCenter)
