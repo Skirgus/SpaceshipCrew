@@ -100,6 +100,11 @@ void AModuleDoor::ToggleDoor()
 	SetDoorOpen(!bTargetOpen);
 }
 
+FName AModuleDoor::GetModuleForPanelSide(const float PanelSideSign) const
+{
+	return PanelSideSign >= 0.0f ? OxygenModuleA : OxygenModuleB;
+}
+
 void AModuleDoor::SetOxygenConnection(
 	const FName InModuleA,
 	const FName InModuleB,

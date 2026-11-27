@@ -3,6 +3,7 @@
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Crew/EquippableItem.h"
 #include "Crew/InventoryComponent.h"
+#include "Crew/StorageFurniture.h"
 #include "CrewInventoryDragDrop.h"
 #include "Engine/Texture2D.h"
 #include "Fonts/FontMeasure.h"
@@ -367,6 +368,31 @@ bool UCrewHotbarWidget::HandleHotbarDrop(TSharedPtr<FCrewInventoryDragDropOp> Op
 	if (!Inv || !Op.IsValid())
 	{
 		return false;
+	}
+
+	if (Op->IsFromStorage())
+	{
+		AStorageFurniture* Storage = Op->Storage.Get();
+		if (!Storage)
+		{
+			return false;
+		}
+		const TArray<FInventoryEntry>& InvSlots = Inv->GetSlots();
+		int32 FreeSlot = INDEX_NONE;
+		for (int32 Index = 0; Index < InvSlots.Num(); ++Index)
+		{
+			if (!InvSlots[Index].ItemClass)
+			{
+				FreeSlot = Index;
+				break;
+			}
+		}
+		if (FreeSlot == INDEX_NONE
+			|| !Storage->ExchangeWithInventory(Inv, FreeSlot, Op->StorageSlotIndex))
+		{
+			return false;
+		}
+		return Inv->AssignToHotbar(FreeSlot, TargetHotbarIndex);
 	}
 
 	if (Op->IsFromHotbar())

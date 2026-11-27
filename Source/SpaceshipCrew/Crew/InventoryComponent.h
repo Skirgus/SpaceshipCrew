@@ -77,6 +77,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Inventory")
 	bool SwapSlots(int32 SlotA, int32 SlotB);
 
+	/**
+	 * Записать класс в существующий слот.
+	 * Пустой класс очищает слот так же, как RemoveAt.
+	 * Если слот сейчас в руках, визуал переключается на новый класс.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Inventory")
+	bool SetSlotItemClass(int32 SlotIndex, TSubclassOf<AEquippableItem> ItemClass);
+
 	UFUNCTION(BlueprintCallable, Category = "Inventory")
 	bool ActivateHotbarSlot(int32 HotbarIndex);
 

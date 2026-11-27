@@ -33,6 +33,7 @@ struct FShipBuilderParameterSnapshot
 
 /**
  * Заглушечный расчёт агрегатов для экрана конструктора. Формулы заменяемы в одном месте.
+ * «100, если реактор есть» живёт только здесь. В полёте выход считает UShipPowerSubsystem.
  */
 struct FShipBuilderParameterEvaluator
 {

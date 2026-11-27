@@ -3,6 +3,8 @@
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Crew/EquippableItem.h"
 #include "Crew/InventoryComponent.h"
+#include "Crew/SpaceshipCrewCharacter.h"
+#include "Crew/StorageFurniture.h"
 #include "CrewInventoryDragDrop.h"
 #include "Engine/Texture2D.h"
 #include "Fonts/FontMeasure.h"
@@ -12,6 +14,8 @@
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
 #include "Styling/SlateBrush.h"
+#include "Engine/World.h"
+#include "TimerManager.h"
 #include "Widgets/SLeafWidget.h"
 #include "Widgets/SOverlay.h"
 
@@ -197,6 +201,17 @@ public:
 		}
 
 		const int32 Target = HitTestSlot(MyGeometry, DragDropEvent.GetScreenSpacePosition());
+		if (Op->IsFromStorage())
+		{
+			AStorageFurniture* Storage = Op->Storage.Get();
+			UInventoryComponent* Inv = Inventory.Get();
+			if (Target != INDEX_NONE && Storage && Inv)
+			{
+				Storage->ExchangeWithInventory(Inv, Target, Op->StorageSlotIndex);
+			}
+			return FReply::Handled();
+		}
+
 		if (Target == INDEX_NONE)
 		{
 			// Не на слот — пусть OnDrop операции выкинет в мир / снимет с хотбара.
@@ -481,10 +496,32 @@ void UCrewInventoryWidget::HandleInventoryChanged()
 
 void UCrewInventoryWidget::CloseInventory()
 {
-	if (UInventoryComponent* Inv = Inventory.Get())
+	UInventoryComponent* Inv = Inventory.Get();
+	if (!Inv)
 	{
-		Inv->SetInventoryOpen(false);
+		return;
 	}
+
+	if (ASpaceshipCrewCharacter* Crew = Cast<ASpaceshipCrewCharacter>(Inv->GetOwner()))
+	{
+		if (AStorageFurniture* Storage = Crew->GetOpenStorage())
+		{
+			if (UWorld* World = Storage->GetWorld())
+			{
+				TWeakObjectPtr<AStorageFurniture> Weak = Storage;
+				World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([Weak]()
+				{
+					if (AStorageFurniture* Live = Weak.Get())
+					{
+						Live->EndUse();
+					}
+				}));
+				return;
+			}
+		}
+	}
+
+	Inv->SetInventoryOpen(false);
 }
 
 void UCrewInventoryWidget::RefreshFromInventory()
@@ -541,6 +578,14 @@ FReply UCrewInventoryWidget::OnSlotClicked(const int32 SlotIndex, const FPointer
 
 	if (MouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
 	{
+		if (ASpaceshipCrewCharacter* Crew = Cast<ASpaceshipCrewCharacter>(Inv->GetOwner()))
+		{
+			if (AStorageFurniture* Storage = Crew->GetOpenStorage())
+			{
+				Storage->DepositFromInventory(Inv, SlotIndex);
+				return FReply::Handled();
+			}
+		}
 		Inv->EquipFromInventoryIndex(SlotIndex);
 		return FReply::Handled();
 	}

@@ -185,6 +185,52 @@ bool UInventoryComponent::SwapSlots(const int32 SlotA, const int32 SlotB)
 	return true;
 }
 
+bool UInventoryComponent::SetSlotItemClass(const int32 SlotIndex, const TSubclassOf<AEquippableItem> ItemClass)
+{
+	if (!Slots.IsValidIndex(SlotIndex))
+	{
+		return false;
+	}
+	if (Slots[SlotIndex].ItemClass == ItemClass)
+	{
+		return true;
+	}
+	if (!ItemClass)
+	{
+		return Slots[SlotIndex].ItemClass ? RemoveAt(SlotIndex) : true;
+	}
+
+	const int32 PreviousActive = ActiveHotbarIndex;
+	const bool bHeldThisSlot = PreviousActive != INDEX_NONE
+		&& HotbarSlotIndices.IsValidIndex(PreviousActive)
+		&& HotbarSlotIndices[PreviousActive] == SlotIndex
+		&& HeldItem.IsValid();
+
+	Slots[SlotIndex].ItemClass = ItemClass;
+	OnInventoryChanged.Broadcast();
+
+	bool bOnHotbar = false;
+	for (const int32 Linked : HotbarSlotIndices)
+	{
+		if (Linked == SlotIndex)
+		{
+			bOnHotbar = true;
+			break;
+		}
+	}
+
+	if (bHeldThisSlot)
+	{
+		ClearActiveSlot();
+		ActivateHotbarSlot(PreviousActive);
+	}
+	else if (bOnHotbar)
+	{
+		OnHotbarChanged.Broadcast();
+	}
+	return true;
+}
+
 bool UInventoryComponent::ActivateHotbarSlot(const int32 HotbarIndex)
 {
 	EnsureHotbarSize();

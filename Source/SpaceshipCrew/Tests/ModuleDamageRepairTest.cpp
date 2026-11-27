@@ -48,24 +48,24 @@ bool FModuleDamageRepairTest::RunTest(const FString& Parameters)
 		Room.Volume = 1.0f;
 		FOxygenAtmosphereSimulation Sim;
 		Sim.Initialize({ Room }, {}, 10.0f, 1.0f);
-		Sim.SetExtraDrain(TEXT("Bay"), AModuleDamage::LeakRateForSeverity(5));
+		Sim.SetBreachDrain(TEXT("Bay"), AModuleDamage::LeakRateForSeverity(5));
 		Sim.Tick(0.5f);
 		const FOxygenAtmosphereSimulation::FRoom* Bay = Sim.FindRoom(TEXT("Bay"));
-		TestTrue(TEXT("Breach drains the tank before the room"), Bay
-			&& FMath::IsNearlyEqual(Bay->Oxygen, 10.0f, 0.02f)
-			&& FMath::IsNearlyEqual(Sim.GetTankStored(), 4.0f, 0.02f));
+		TestTrue(TEXT("A sealed bay loses its own air and not the tank"), Bay
+			&& FMath::IsNearlyEqual(Bay->Oxygen, 4.0f, 0.02f)
+			&& FMath::IsNearlyEqual(Sim.GetTankStored(), 10.0f, 0.02f));
 
 		Sim.Tick(0.5f);
 		Bay = Sim.FindRoom(TEXT("Bay"));
-		TestTrue(TEXT("Empty tank then loses room air"), Bay
-			&& FMath::IsNearlyEqual(Bay->Oxygen, 8.0f, 0.02f)
-			&& FMath::IsNearlyEqual(Sim.GetTankStored(), 0.0f, 0.02f));
+		TestTrue(TEXT("The bay can empty while the tank stays full"), Bay
+			&& FMath::IsNearlyEqual(Bay->Oxygen, 0.0f, 0.02f)
+			&& FMath::IsNearlyEqual(Sim.GetTankStored(), 10.0f, 0.02f));
 
-		Sim.SetExtraDrain(TEXT("Bay"), AModuleDamage::LeakRateForSeverity(0));
+		Sim.SetBreachDrain(TEXT("Bay"), AModuleDamage::LeakRateForSeverity(0));
 		Sim.Tick(1.0f);
 		Bay = Sim.FindRoom(TEXT("Bay"));
-		TestTrue(TEXT("A repaired breach stops the loss"), Bay
-			&& FMath::IsNearlyEqual(Bay->Oxygen, 8.0f, 0.02f)
+		TestTrue(TEXT("Once the hole is gone the tank refills the bay"), Bay
+			&& FMath::IsNearlyEqual(Bay->Oxygen, 10.0f, 0.02f)
 			&& FMath::IsNearlyEqual(Sim.GetTankStored(), 0.0f, 0.02f));
 	}
 

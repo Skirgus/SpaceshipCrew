@@ -62,9 +62,14 @@ public:
 
 	void GetSchematic(TArray<FShipOxygenModuleView>& OutModules) const;
 	bool TryTogglePump(FName ModuleInstanceId);
+	/** Отсек стравлен откачкой. В нём сервисный инструмент идёт медленнее. */
+	bool IsModulePumpedOut(FName ModuleInstanceId) const;
 
-	/** Канал расхода для будущего пожара, единицы в секунду. */
+	/** Канал расхода для будущего пожара, единицы в секунду. Бак покрывает его и в закрытом отсеке. */
 	void SetExtraDrain(FName ModuleInstanceId, float UnitsPerSecond);
+
+	/** Пробоина. За закрытой дверью списывается только с этого отсека. */
+	void SetBreachDrain(FName ModuleInstanceId, float UnitsPerSecond);
 
 	virtual void Tick(float DeltaTime) override;
 	virtual TStatId GetStatId() const override;

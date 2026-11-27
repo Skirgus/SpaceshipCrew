@@ -126,6 +126,25 @@ bool FOxygenAtmosphereSimulationTest::RunTest(const FString& Parameters)
 	}
 
 	{
+		FOxygenAtmosphereSimulation Sim = MakeTwoRoomShip(true);
+		Sim.SetBreachDrain(TEXT("A"), 10.0f);
+		Sim.Tick(1.0f);
+		const FOxygenAtmosphereSimulation::FRoom* RoomA = Sim.FindRoom(TEXT("A"));
+		const FOxygenAtmosphereSimulation::FRoom* RoomB = Sim.FindRoom(TEXT("B"));
+		TestTrue(TEXT("An open breach is paid by the tank"), RoomA && RoomB
+			&& Near(RoomA->Oxygen, 50.0f) && Near(RoomB->Oxygen, 50.0f)
+			&& Near(Sim.GetTankStored(), 90.0f));
+
+		Sim.SetLinkOpen(TEXT("A"), TEXT("B"), false);
+		Sim.Tick(1.0f);
+		RoomA = Sim.FindRoom(TEXT("A"));
+		RoomB = Sim.FindRoom(TEXT("B"));
+		TestTrue(TEXT("A closed door keeps the leak inside the breached room"), RoomA && RoomB
+			&& Near(RoomA->Oxygen, 40.0f) && Near(RoomB->Oxygen, 50.0f)
+			&& Near(Sim.GetTankStored(), 90.0f));
+	}
+
+	{
 		FOxygenAtmosphereSimulation::FRoom Room;
 		Room.Id = TEXT("Bay");
 		Room.Volume = 1.0f;

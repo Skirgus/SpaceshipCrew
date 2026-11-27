@@ -2,8 +2,10 @@
 
 #include "Components/BoxComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "ModuleDoor.h"
+#include "ShipPowerSubsystem.h"
 
 namespace
 {
@@ -62,6 +64,19 @@ void ADoorControlPanel::SetControlledDoor(AModuleDoor* InDoor, const float SideS
 	}
 }
 
+bool ADoorControlPanel::HasPowerToOperate() const
+{
+	if (!ControlledDoor)
+	{
+		return false;
+	}
+
+	const FName ModuleId = ControlledDoor->GetModuleForPanelSide(PanelSideSign);
+	const UWorld* World = GetWorld();
+	const UShipPowerSubsystem* Power = World ? World->GetSubsystem<UShipPowerSubsystem>() : nullptr;
+	return !Power || Power->CanModuleRunLocalSystems(ModuleId);
+}
+
 bool ADoorControlPanel::CanInteract_Implementation(APawn* InstigatorPawn) const
 {
 	if (!InstigatorPawn || !ControlledDoor)
@@ -74,12 +89,12 @@ bool ADoorControlPanel::CanInteract_Implementation(APawn* InstigatorPawn) const
 	const float PawnSide = FVector::DotProduct(
 		InstigatorPawn->GetActorLocation() - ControlledDoor->GetActorLocation(),
 		DoorY);
-	return PawnSide * PanelSideSign > 0.0f;
+	return PawnSide * PanelSideSign > 0.0f && HasPowerToOperate();
 }
 
 void ADoorControlPanel::Interact_Implementation(APawn* InstigatorPawn)
 {
-	if (!InstigatorPawn || !ControlledDoor)
+	if (!InstigatorPawn || !ControlledDoor || !HasPowerToOperate())
 	{
 		return;
 	}

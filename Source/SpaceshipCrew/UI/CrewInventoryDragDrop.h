@@ -6,15 +6,17 @@
 #include "Widgets/Text/STextBlock.h"
 #include "Styling/CoreStyle.h"
 
+class AStorageFurniture;
 class UInventoryComponent;
 
 enum class ECrewInvDragSource : uint8
 {
 	Inventory,
-	Hotbar
+	Hotbar,
+	Storage
 };
 
-/** Drag из инвентаря или с хотбара. */
+/** Drag из инвентаря, с хотбара или из шкафа. */
 class FCrewInventoryDragDropOp : public FDragDropOperation
 {
 public:
@@ -51,14 +53,22 @@ public:
 		return Op;
 	}
 
+	static TSharedRef<FCrewInventoryDragDropOp> NewFromStorage(
+		AStorageFurniture* InStorage,
+		int32 InStorageSlotIndex,
+		const FText& InLabel);
+
 	ECrewInvDragSource Source = ECrewInvDragSource::Inventory;
 	TWeakObjectPtr<UInventoryComponent> Inventory;
+	TWeakObjectPtr<AStorageFurniture> Storage;
 	int32 InventorySlotIndex = INDEX_NONE;
 	int32 HotbarIndex = INDEX_NONE;
+	int32 StorageSlotIndex = INDEX_NONE;
 	FText Label;
 
 	bool IsFromInventory() const { return Source == ECrewInvDragSource::Inventory; }
 	bool IsFromHotbar() const { return Source == ECrewInvDragSource::Hotbar; }
+	bool IsFromStorage() const { return Source == ECrewInvDragSource::Storage; }
 
 	virtual void OnDrop(bool bDropWasHandled, const FPointerEvent& MouseEvent) override;
 

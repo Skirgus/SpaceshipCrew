@@ -52,8 +52,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Door")
 	bool IsTargetOpen() const { return bTargetOpen; }
 
-	/** Какие отсеки соединяет эта дверь. Вызывать при спавне корпуса. */
+	/**
+	 * Какие отсеки соединяет эта дверь. Вызывать при спавне корпуса.
+	 * Модуль A — сторона +Y (внутрь владельца двери). Модуль B — сторона −Y.
+	 */
 	void SetOxygenConnection(FName InModuleA, FName InModuleB, bool bInAirtightWhenClosed, bool bInAffectsOxygenVolume);
+
+	/** Модуль со стороны панели. +1 — модуль A, −1 — модуль B. Пусто, если сторона не задана. */
+	FName GetModuleForPanelSide(float PanelSideSign) const;
 
 	bool HasOxygenConnection() const;
 	bool IsOxygenLinkOpen() const;
@@ -70,11 +76,18 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Door")
 	FOnModuleDoorStateChanged OnDoorStateChanged;
 
-	/** Смещение центра проёма от центра стены, в локали модуля (см). */
+	/**
+	 * Смещение центра проёма от центра стены, в локали модуля (см).
+	 * Z стандартной двери совпадает с ShipWiringRun::StandardDoorOpeningCenterLocalZ.
+	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Door")
 	FVector OpeningCenterOffset = FVector(0.0f, 0.0f, -54.0f);
 
-	/** Половина проёма: X — ширина, Y — толщина перекрытия, Z — высота (см). */
+	/**
+	 * Половина проёма: X — ширина, Y — толщина перекрытия, Z — высота (см).
+	 * Z стандартной двери совпадает с ShipWiringRun::StandardDoorPassageHalfHeight.
+	 * Трасса проводки идёт выше этого проёма, см. ShipWiringRun::CenterLocalZ.
+	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Door")
 	FVector PassageHalfExtent = FVector(120.0f, 12.0f, 130.0f);
 

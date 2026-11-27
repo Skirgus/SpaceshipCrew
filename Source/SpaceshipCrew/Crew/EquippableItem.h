@@ -59,6 +59,9 @@ public:
 	/** Включить или снять позу прицеливания. bPrimaryActive — пламя уже держит монтаж. */
 	void SetRepairAiming(APawn* User, bool bAiming, bool bPrimaryActive);
 
+	/** Пока идёт применение или прицеливание. База не двигает сопло. */
+	virtual void UpdateUseAim(APawn* User);
+
 	bool IsRepairAiming() const { return bRepairAiming; }
 
 	/** Мир / в инвентаре / в руках. */
@@ -227,6 +230,9 @@ protected:
 
 	/** Применить location + Held/Use rotation (после аттача к руке). */
 	void ApplyHeldOrient(bool bUsePose);
+
+	/** Луч из камеры игрока. true, если что-то попало в канал видимости. */
+	bool TraceFromPawnView(APawn* User, float Distance, FHitResult& OutHit) const;
 
 	/** grip_r local offset, запомненный в AttachToCharacterHand. */
 	FVector CachedGripLocalOffset = FVector::ZeroVector;

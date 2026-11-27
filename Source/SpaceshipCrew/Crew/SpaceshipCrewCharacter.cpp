@@ -1,6 +1,7 @@
 #include "SpaceshipCrewCharacter.h"
 
 #include "UsableEquipment.h"
+#include "StorageFurniture.h"
 #include "EquippableItem.h"
 #include "InventoryComponent.h"
 #include "Animation/AnimInstance.h"
@@ -8,9 +9,10 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "ReferenceSkeleton.h"
 #include "CrewInteractable.h"
 #include "Engine/OverlapResult.h"
-#include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
@@ -135,10 +137,28 @@ void ASpaceshipCrewCharacter::BeginPlay()
 			Defaults->ClearHoldTrigger->bIsOneShot = true;
 		}
 	}
+
+	if (SkelMesh)
+	{
+		// Aim arm pitch runs after the pose is ready; held tools re-aim in the same callback.
+		AddTickPrerequisiteComponent(SkelMesh);
+		MeshBoneTransformsFinalizedHandle = SkelMesh->RegisterOnBoneTransformsFinalizedDelegate(
+			FOnBoneTransformsFinalizedMultiCast::FDelegate::CreateUObject(
+				this,
+				&ASpaceshipCrewCharacter::OnMeshBoneTransformsFinalized));
+	}
 }
 
 void ASpaceshipCrewCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (USkeletalMeshComponent* SkelMesh = GetMesh())
+	{
+		if (MeshBoneTransformsFinalizedHandle.IsValid())
+		{
+			SkelMesh->UnregisterOnBoneTransformsFinalizedDelegate(MeshBoneTransformsFinalizedHandle);
+			MeshBoneTransformsFinalizedHandle.Reset();
+		}
+	}
 	RemoveCrewMappingContext();
 	Super::EndPlay(EndPlayReason);
 }
@@ -356,8 +376,120 @@ void ASpaceshipCrewCharacter::UpdateRepairAim(AEquippableItem* Held, const float
 		Held->SetRepairAiming(this, true, HeldPrimaryItem.Get() == Held);
 	}
 
+	// Nozzle follow runs from OnMeshBoneTransformsFinalized after arms pitch with the look.
 	BlendAimCamera(DeltaSeconds, bWantsAim);
 	SetAimCrosshairVisible(bWantsAim);
+}
+
+bool ASpaceshipCrewCharacter::ShouldApplyToolAimArmPitch() const
+{
+	if (!Inventory || Inventory->IsInventoryOpen())
+	{
+		return false;
+	}
+
+	AEquippableItem* Held = Inventory->GetHeldItem();
+	if (!Held || !Held->AimsOnSecondaryHold())
+	{
+		return false;
+	}
+
+	return bRepairAiming || (bPrimaryUseDown && HeldPrimaryItem.Get() == Held);
+}
+
+void ASpaceshipCrewCharacter::OnMeshBoneTransformsFinalized()
+{
+	if (!ShouldApplyToolAimArmPitch())
+	{
+		return;
+	}
+
+	ApplyToolAimArmPitchToMesh();
+
+	if (Inventory)
+	{
+		if (AEquippableItem* Held = Inventory->GetHeldItem())
+		{
+			Held->UpdateUseAim(this);
+		}
+	}
+}
+
+void ASpaceshipCrewCharacter::ApplyToolAimArmPitchToMesh()
+{
+	USkeletalMeshComponent* MeshComp = GetMesh();
+	if (!MeshComp || !Controller || !MeshComp->GetSkeletalMeshAsset())
+	{
+		return;
+	}
+
+	const float LookPitch = NormalizePitchDegrees(Controller->GetControlRotation().Pitch);
+	// Camera pitch is negative when looking up; arms need the opposite sign to raise.
+	const float ArmPitchDeg = FMath::Clamp(-LookPitch, -CameraLookDownPitchMax, -CameraLookUpPitchMin);
+	if (FMath::IsNearlyZero(ArmPitchDeg, 0.25f))
+	{
+		return;
+	}
+
+	TArray<FTransform>& ComponentSpace = const_cast<TArray<FTransform>&>(MeshComp->GetComponentSpaceTransforms());
+	if (ComponentSpace.Num() == 0)
+	{
+		return;
+	}
+
+	const FVector AxisCS = MeshComp->GetComponentTransform()
+		.InverseTransformVectorNoScale(GetActorRightVector())
+		.GetSafeNormal();
+	if (AxisCS.IsNearlyZero())
+	{
+		return;
+	}
+
+	auto PropagateParentChange = [&](auto&& Self, int32 ParentIdx, const FTransform& OldParent, const FTransform& NewParent) -> void
+	{
+		const FReferenceSkeleton& RefSkel = MeshComp->GetSkeletalMeshAsset()->GetRefSkeleton();
+		const int32 NumBones = FMath::Min(RefSkel.GetNum(), ComponentSpace.Num());
+		for (int32 BoneIdx = ParentIdx + 1; BoneIdx < NumBones; ++BoneIdx)
+		{
+			if (RefSkel.GetParentIndex(BoneIdx) != ParentIdx)
+			{
+				continue;
+			}
+			const FTransform OldChild = ComponentSpace[BoneIdx];
+			ComponentSpace[BoneIdx] = OldChild.GetRelativeTransform(OldParent) * NewParent;
+			Self(Self, BoneIdx, OldChild, ComponentSpace[BoneIdx]);
+		}
+	};
+
+	auto AddBonePitch = [&](const FName BoneName, const float Weight)
+	{
+		const int32 BoneIdx = MeshComp->GetBoneIndex(BoneName);
+		if (BoneIdx == INDEX_NONE || !ComponentSpace.IsValidIndex(BoneIdx))
+		{
+			return;
+		}
+		const float Degrees = ArmPitchDeg * Weight;
+		if (FMath::IsNearlyZero(Degrees, 0.05f))
+		{
+			return;
+		}
+		const FQuat Delta(AxisCS, FMath::DegreesToRadians(Degrees));
+		const FTransform OldBone = ComponentSpace[BoneIdx];
+		FTransform NewBone = OldBone;
+		NewBone.SetRotation((Delta * OldBone.GetRotation()).GetNormalized());
+		ComponentSpace[BoneIdx] = NewBone;
+		PropagateParentChange(PropagateParentChange, BoneIdx, OldBone, NewBone);
+	};
+
+	// ADS arms already face forward; add camera pitch so the spray reaches ceiling wiring.
+	AddBonePitch(FName(TEXT("spine_03")), 0.20f);
+	AddBonePitch(FName(TEXT("clavicle_r")), 0.15f);
+	AddBonePitch(FName(TEXT("clavicle_l")), 0.15f);
+	AddBonePitch(FName(TEXT("upperarm_r")), 0.65f);
+	AddBonePitch(FName(TEXT("upperarm_l")), 0.65f);
+
+	MeshComp->InvalidateCachedBounds();
+	MeshComp->UpdateChildTransforms(EUpdateTransformFlags::None, ETeleportType::None);
 }
 
 void ASpaceshipCrewCharacter::ApplyAimLocomotion(const bool bAiming)
@@ -621,8 +753,25 @@ void ASpaceshipCrewCharacter::OnLook(const FInputActionValue& Value)
 	AddControllerPitchInput(Look.Y * FovScale);
 }
 
+void ASpaceshipCrewCharacter::SetOpenStorage(AStorageFurniture* Storage)
+{
+	OpenStorage = Storage;
+}
+
 void ASpaceshipCrewCharacter::OnInteractAction()
 {
+	if (AStorageFurniture* Storage = OpenStorage.Get())
+	{
+		if (Storage->IsInUseBy(this))
+		{
+			Storage->EndUse();
+			if (ActiveEquipment.Get() == Storage)
+			{
+				ActiveEquipment = nullptr;
+			}
+			return;
+		}
+	}
 	if (Inventory && Inventory->IsInventoryOpen())
 	{
 		return;
@@ -632,6 +781,10 @@ void ASpaceshipCrewCharacter::OnInteractAction()
 
 void ASpaceshipCrewCharacter::OnInventoryAction()
 {
+	if (OpenStorage.IsValid())
+	{
+		return;
+	}
 	if (Inventory)
 	{
 		Inventory->ToggleInventory();

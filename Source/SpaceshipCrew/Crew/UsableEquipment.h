@@ -90,6 +90,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Equipment")
 	FText PromptText;
 
+	/** Расход этого прибора, единицы. Складывается с базой модуля, в котором он стоит. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Power", meta = (ClampMin = "0.0"))
+	float PowerDraw = 0.0f;
+
 	/** Пусто — без интерфейса (кресло «просто сесть»). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Equipment|UI")
 	TSubclassOf<UUserWidget> InteractionWidgetClass;

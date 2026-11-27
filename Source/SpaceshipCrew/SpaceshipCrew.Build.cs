@@ -15,7 +15,8 @@ public class SpaceshipCrew : ModuleRules
 			Path.Combine(ModuleDirectory, "UI"),
 			Path.Combine(ModuleDirectory, "ShipModule"),
 			Path.Combine(ModuleDirectory, "ShipBuilder"),
-			Path.Combine(ModuleDirectory, "Crew")
+			Path.Combine(ModuleDirectory, "Crew"),
+			Path.Combine(ModuleDirectory, "Scenario")
 		});
 
 		PublicDependencyModuleNames.AddRange(new string[]

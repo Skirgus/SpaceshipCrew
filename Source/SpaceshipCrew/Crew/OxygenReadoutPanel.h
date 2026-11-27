@@ -8,7 +8,7 @@ class UOxygenReadoutWidget;
 class UWidgetComponent;
 
 /** Настенная панель: на корпусе видна сводка, по использованию — окно со схемой. */
-UCLASS()
+UCLASS(meta = (DisplayName = "Кислород"))
 class SPACESHIPCREW_API AOxygenReadoutPanel : public AUsableEquipment
 {
 	GENERATED_BODY()

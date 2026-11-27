@@ -9,6 +9,7 @@
 class UCameraComponent;
 class USpringArmComponent;
 class AUsableEquipment;
+class AStorageFurniture;
 class UInventoryComponent;
 class UCrewHotbarWidget;
 class UCrewInventoryWidget;
@@ -54,6 +55,12 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Crew|Inventory")
 	UInventoryComponent* GetInventory() const { return Inventory; }
 
+	/** Шкаф, чья сетка сейчас открыта у этого персонажа. Пусто — обычный инвентарь. */
+	UFUNCTION(BlueprintPure, Category = "Crew|Storage")
+	AStorageFurniture* GetOpenStorage() const { return OpenStorage.Get(); }
+
+	void SetOpenStorage(AStorageFurniture* Storage);
+
 	/** true, если персонаж сидит / occupy с блокировкой шага. */
 	UFUNCTION(BlueprintPure, Category = "Crew|Interact")
 	bool IsMovementLockedByEquipment() const;
@@ -85,6 +92,9 @@ protected:
 	void ApplyAimLocomotion(bool bAiming);
 	void BlendAimCamera(float DeltaSeconds, bool bAiming);
 	void SetAimCrosshairVisible(bool bVisible);
+	void OnMeshBoneTransformsFinalized();
+	bool ShouldApplyToolAimArmPitch() const;
+	void ApplyToolAimArmPitchToMesh();
 
 	void BuildCrewInput();
 	void BindCrewInput(UEnhancedInputComponent* Input);
@@ -106,6 +116,9 @@ protected:
 	/** Оборудование, которое сейчас использует этот персонаж. */
 	UPROPERTY(Transient)
 	TWeakObjectPtr<AUsableEquipment> ActiveEquipment;
+
+	UPROPERTY(Transient)
+	TWeakObjectPtr<AStorageFurniture> OpenStorage;
 
 	UPROPERTY(Transient)
 	TWeakObjectPtr<AActor> FocusedInteractable;
@@ -179,6 +192,7 @@ protected:
 	bool bSecondaryDown = false;
 	bool bCrewInputBound = false;
 	bool bCrewMappingAdded = false;
+	FDelegateHandle MeshBoneTransformsFinalizedHandle;
 
 	UPROPERTY()
 	TObjectPtr<UInputMappingContext> CrewMappingContext;

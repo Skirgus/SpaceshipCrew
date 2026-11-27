@@ -6,6 +6,7 @@
  * Запас кислорода без мира: отсеки, двери, бак и откачка.
  * Открытая дверь смешивает воздух пропорционально объёму.
  * Закрытая оставляет долю в отсеке. Откачка возможна только у изолированного модуля.
+ * Пробоина за закрытой дверью ест только этот отсек: бак её не оплачивает и не восполняет.
  * В начале отсеки заполнены, в баке лежит такой же запас на дыхание, и столько же места пустое — туда уходит откачка.
  */
 class FOxygenAtmosphereSimulation
@@ -18,6 +19,8 @@ public:
 		float Oxygen = 0.0f;
 		bool bPumpedOut = false;
 		float ExtraDrainPerSecond = 0.0f;
+		/** Дыра в корпусе. В изолированном отсеке не проходит через бак. */
+		float BreachPerSecond = 0.0f;
 		int32 CrewCount = 0;
 	};
 
@@ -33,6 +36,7 @@ public:
 	void SetLinkOpen(FName ModuleA, FName ModuleB, bool bOpen);
 	void SetCrewCount(FName ModuleId, int32 Count);
 	void SetExtraDrain(FName ModuleId, float UnitsPerSecond);
+	void SetBreachDrain(FName ModuleId, float UnitsPerSecond);
 	void Tick(float DeltaSeconds);
 
 	/** Откачать весь воздух в бак или закачать обратно. false, если модуль не изолирован или переносить нечего. */
@@ -69,6 +73,10 @@ private:
 	void BuildComponents(TArray<TArray<int32>>& OutComponents) const;
 	void EqualizeConnectedRooms();
 	float TotalVolume() const;
+	/** Дыхание и пожар. Пробоина входит сюда только пока отсек сообщается с кораблём. */
+	float TankPaidRate(const FRoom& Room) const;
+	/** Пробоина изолированного отсека: списывается с него и баком не покрывается. */
+	float LocalBreachRate(const FRoom& Room) const;
 
 	TArray<FRoom> Rooms;
 	TArray<FLink> Links;

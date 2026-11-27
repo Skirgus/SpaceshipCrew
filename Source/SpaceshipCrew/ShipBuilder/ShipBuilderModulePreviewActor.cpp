@@ -829,24 +829,17 @@ void AShipBuilderModulePreviewActor::RebuildFromDraft(
 						}
 					}
 
-					// Визуал открытого проёма (рамка) — без коллизии bbox.
-					// Коллизия стены с вырезом двери — отдельными боксами ниже.
-					// Non-socket: Floor/Ceiling + Shell/cheeks + Glass/Frame/Porthole collide.
-					// Collar stays off (convex flange filled the doorway). Shell is open-forward.
+					// Открытый проём рисуется рамкой без своей коллизии: дыру закрывают боксы ниже.
+					// Остальные части блокируют ход. Collar мостика пропускается — его оболочка забивала дверь.
 					if (PartMesh)
 					{
 						const FString MeshName = PartMesh->GetName();
-						const bool bIsFloorPart = MeshName.Contains(TEXT("Floor"));
-						const bool bIsCeilingPart = MeshName.Contains(TEXT("Ceiling"));
-						const bool bIsShellPart = MeshName.Contains(TEXT("Shell"));
-						const bool bIsCheekPart = MeshName.Contains(TEXT("SideWalls"));
-						const bool bIsGlassPart = MeshName.Contains(TEXT("Glass"));
-						const bool bIsFramePart = MeshName.Contains(TEXT("Frame"));
-						const bool bIsPortholePart = MeshName.Contains(TEXT("Porthole"));
+						// Collar is the only skip: its convex hull filled the bridge doorway.
+						// Every other loose part blocks, including crates and consoles.
+						const bool bIsCollarPart = MeshName.Contains(TEXT("Collar"));
 						const bool bEnableOverrideCollision = bWallSocket
 							? !bSocketOpen
-							: (bIsFloorPart || bIsCeilingPart || bIsShellPart || bIsCheekPart
-								|| bIsGlassPart || bIsFramePart || bIsPortholePart);
+							: !bIsCollarPart;
 						UInstancedStaticMeshComponent& OverridePool = bSocketOpen
 							? GetOrCreatePool(OpeningMeshPools, PartMesh, TEXT("Opening"), false)
 							: GetOrCreatePool(OverrideMeshPools, PartMesh, TEXT("Override"), bEnableOverrideCollision);
@@ -854,7 +847,9 @@ void AShipBuilderModulePreviewActor::RebuildFromDraft(
 						AddTransformInstance(OverridePool, FinalTransform);
 					}
 
-					if (bSocketOpen && bWallSocket && PanelMesh)
+					// Рамки проёма стоят и при закрытой двери: у рамки нет простой коллизии,
+					// а инстанс сложной не держит. Дыру закрывает створка, пока дверь закрыта.
+					if (bWallSocket && PanelMesh)
 					{
 						UInstancedStaticMeshComponent& PassageCol = GetOrCreatePool(
 							PassageCollisionPools, PanelMesh, TEXT("PassageCol"), true);

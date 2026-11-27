@@ -80,6 +80,38 @@ void FOxygenAtmosphereSimulation::SetExtraDrain(const FName ModuleId, const floa
 	}
 }
 
+void FOxygenAtmosphereSimulation::SetBreachDrain(const FName ModuleId, const float UnitsPerSecond)
+{
+	if (FRoom* Room = FindRoomMutable(ModuleId))
+	{
+		Room->BreachPerSecond = FMath::Max(0.0f, UnitsPerSecond);
+	}
+}
+
+float FOxygenAtmosphereSimulation::TankPaidRate(const FRoom& Room) const
+{
+	if (Room.bPumpedOut)
+	{
+		return 0.0f;
+	}
+
+	float Rate = static_cast<float>(Room.CrewCount) * BreathPerCrewPerSecond + Room.ExtraDrainPerSecond;
+	if (!IsIsolated(Room.Id))
+	{
+		Rate += Room.BreachPerSecond;
+	}
+	return Rate;
+}
+
+float FOxygenAtmosphereSimulation::LocalBreachRate(const FRoom& Room) const
+{
+	if (Room.bPumpedOut || Room.BreachPerSecond <= 0.0f || !IsIsolated(Room.Id))
+	{
+		return 0.0f;
+	}
+	return Room.BreachPerSecond;
+}
+
 void FOxygenAtmosphereSimulation::Tick(const float DeltaSeconds)
 {
 	if (DeltaSeconds <= 0.0f || Rooms.Num() == 0)
@@ -92,11 +124,7 @@ void FOxygenAtmosphereSimulation::Tick(const float DeltaSeconds)
 	float Demand = 0.0f;
 	for (const FRoom& Room : Rooms)
 	{
-		if (Room.bPumpedOut)
-		{
-			continue;
-		}
-		Demand += (static_cast<float>(Room.CrewCount) * BreathPerCrewPerSecond + Room.ExtraDrainPerSecond) * DeltaSeconds;
+		Demand += TankPaidRate(Room) * DeltaSeconds;
 	}
 
 	float UncoveredRatio = 1.0f;
@@ -119,12 +147,13 @@ void FOxygenAtmosphereSimulation::Tick(const float DeltaSeconds)
 			const FRoom& Room = Rooms[Index];
 			OxygenSum += Room.Oxygen;
 			VolumeSum += Room.Volume;
-			float RoomDrain = (static_cast<float>(Room.CrewCount) * BreathPerCrewPerSecond + Room.ExtraDrainPerSecond)
-				* DeltaSeconds;
+			float RoomDrain = TankPaidRate(Room) * DeltaSeconds;
 			if (!Room.bPumpedOut)
 			{
 				RoomDrain *= UncoveredRatio;
 			}
+			// Дыра за закрытой дверью не входит в TankPaidRate и не масштабируется баком.
+			RoomDrain += LocalBreachRate(Room) * DeltaSeconds;
 			DrainAmount += RoomDrain;
 		}
 
@@ -149,7 +178,7 @@ void FOxygenAtmosphereSimulation::Tick(const float DeltaSeconds)
 	float Missing = 0.0f;
 	for (const FRoom& Room : Rooms)
 	{
-		if (Room.bPumpedOut)
+		if (Room.bPumpedOut || LocalBreachRate(Room) > 0.0f)
 		{
 			continue;
 		}
@@ -161,7 +190,7 @@ void FOxygenAtmosphereSimulation::Tick(const float DeltaSeconds)
 		TankStored -= Give;
 		for (FRoom& Room : Rooms)
 		{
-			if (Room.bPumpedOut)
+			if (Room.bPumpedOut || LocalBreachRate(Room) > 0.0f)
 			{
 				continue;
 			}
@@ -288,32 +317,47 @@ float FOxygenAtmosphereSimulation::GetSecondsRemaining(const FName ModuleId) con
 	for (const int32 Index : *Zone)
 	{
 		const FRoom& Room = Rooms[Index];
-		const float Rate = static_cast<float>(Room.CrewCount) * BreathPerCrewPerSecond + Room.ExtraDrainPerSecond;
 		Oxygen += Room.Oxygen;
-		ZoneRate += Rate;
+		ZoneRate += LocalBreachRate(Room);
 		if (!Room.bPumpedOut)
 		{
-			ZoneReplenish += Rate;
+			ZoneReplenish += TankPaidRate(Room);
 		}
 	}
+	ZoneRate += ZoneReplenish;
 
-	if (ZoneReplenish <= OxygenAtmospherePrivate::Epsilon)
+	if (ZoneRate <= OxygenAtmospherePrivate::Epsilon)
 	{
-		return ZoneRate <= OxygenAtmospherePrivate::Epsilon ? -1.0f : Oxygen / ZoneRate;
+		return -1.0f;
 	}
 
 	float ShipReplenish = 0.0f;
 	for (const FRoom& Room : Rooms)
 	{
-		if (Room.bPumpedOut)
-		{
-			continue;
-		}
-		ShipReplenish += static_cast<float>(Room.CrewCount) * BreathPerCrewPerSecond + Room.ExtraDrainPerSecond;
+		ShipReplenish += TankPaidRate(Room);
 	}
 
-	const float TankTime = ShipReplenish > OxygenAtmospherePrivate::Epsilon ? TankStored / ShipReplenish : 0.0f;
-	return TankTime + Oxygen / ZoneReplenish;
+	const float LocalRate = ZoneRate - ZoneReplenish;
+	if (LocalRate <= OxygenAtmospherePrivate::Epsilon)
+	{
+		const float TankTime = ShipReplenish > OxygenAtmospherePrivate::Epsilon ? TankStored / ShipReplenish : 0.0f;
+		return TankTime + Oxygen / ZoneReplenish;
+	}
+
+	const float HoleTime = Oxygen / LocalRate;
+	if (ZoneReplenish <= OxygenAtmospherePrivate::Epsilon || ShipReplenish <= OxygenAtmospherePrivate::Epsilon)
+	{
+		return HoleTime;
+	}
+
+	const float TankTime = TankStored / ShipReplenish;
+	if (HoleTime <= TankTime)
+	{
+		return HoleTime;
+	}
+
+	const float Left = FMath::Max(0.0f, Oxygen - LocalRate * TankTime);
+	return TankTime + Left / (LocalRate + ZoneReplenish);
 }
 
 void FOxygenAtmosphereSimulation::GetZone(
@@ -350,7 +394,8 @@ void FOxygenAtmosphereSimulation::GetZone(
 			OutNominal += GetNominal(Room.Id);
 			OutCrewCount += Room.CrewCount;
 			OutConsumptionPerSecond += static_cast<float>(Room.CrewCount) * BreathPerCrewPerSecond
-				+ Room.ExtraDrainPerSecond;
+				+ Room.ExtraDrainPerSecond
+				+ Room.BreachPerSecond;
 		}
 		return;
 	}

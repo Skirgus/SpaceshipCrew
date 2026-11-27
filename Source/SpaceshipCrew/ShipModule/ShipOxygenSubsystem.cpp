@@ -1,6 +1,7 @@
 #include "ShipOxygenSubsystem.h"
 
 #include "Crew/SpaceshipCrewCharacter.h"
+#include "ShipPowerSubsystem.h"
 #include "EngineUtils.h"
 #include "ModuleDoor.h"
 #include "ShipBuilder/ShipBuilderDomainGlue.h"
@@ -203,6 +204,19 @@ void UShipOxygenSubsystem::BindShip(
 		}
 	}
 
+	// 3600 ед. — час дыхания одного человека. Бак без числа в ассете
+	// оставляет корабль пустым, и откачку в уроке нечем начинать.
+	if (Tanks.Num() > 0 && TankCapacity <= KINDA_SMALL_NUMBER)
+	{
+		constexpr float DefaultTankCapacity = 3600.0f;
+		UE_LOG(LogTemp, Warning, TEXT("Oxygen: tank has no capacity, using %.0f"), DefaultTankCapacity);
+		TankCapacity = DefaultTankCapacity;
+		for (FTrackedTank& Tank : Tanks)
+		{
+			Tank.Capacity = DefaultTankCapacity;
+		}
+	}
+
 	Sim.Initialize(MoveTemp(SimRooms), MoveTemp(SimLinks), TankCapacity, 1.0f);
 	bBound = Rooms.Num() > 0;
 	UE_LOG(LogTemp, Log, TEXT("Oxygen: bound %d rooms, %d doors, tank %.0f"),
@@ -314,9 +328,44 @@ void UShipOxygenSubsystem::GetSchematic(TArray<FShipOxygenModuleView>& OutModule
 	}
 }
 
+bool UShipOxygenSubsystem::IsModulePumpedOut(const FName ModuleInstanceId) const
+{
+	if (!bBound)
+	{
+		return false;
+	}
+
+	const FOxygenAtmosphereSimulation::FRoom* Room = Sim.FindRoom(ModuleInstanceId);
+	return Room && Room->bPumpedOut;
+}
+
 bool UShipOxygenSubsystem::TryTogglePump(const FName ModuleInstanceId)
 {
-	return bBound && Sim.TryTogglePump(ModuleInstanceId);
+	if (!bBound)
+	{
+		return false;
+	}
+
+	if (const UWorld* World = GetWorld())
+	{
+		if (const UShipPowerSubsystem* Power = World->GetSubsystem<UShipPowerSubsystem>())
+		{
+			if (!Power->CanModuleRunLocalSystems(ModuleInstanceId))
+			{
+				return false;
+			}
+		}
+	}
+
+	return Sim.TryTogglePump(ModuleInstanceId);
+}
+
+void UShipOxygenSubsystem::SetBreachDrain(const FName ModuleInstanceId, const float UnitsPerSecond)
+{
+	if (bBound)
+	{
+		Sim.SetBreachDrain(ModuleInstanceId, UnitsPerSecond);
+	}
 }
 
 void UShipOxygenSubsystem::SetExtraDrain(const FName ModuleInstanceId, const float UnitsPerSecond)

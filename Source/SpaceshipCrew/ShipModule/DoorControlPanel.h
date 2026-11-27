@@ -47,6 +47,7 @@ public:
 	virtual FText GetInteractPrompt_Implementation(APawn* InstigatorPawn) const override;
 
 private:
+	bool HasPowerToOperate() const;
 	void PlaceInteractionInFront();
 	void EnsureLampMaterials();
 	void ApplyDoorLamp(bool bOpen);

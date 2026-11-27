@@ -12,7 +12,7 @@ class UStaticMeshComponent;
 
 /**
  * Повреждение внутри модуля. Ступени 0…5, горелка вызывает ApplyRepair.
- * Утечка пишется в UShipOxygenSubsystem::SetExtraDrain и заменяет прежний расход модуля,
+ * Утечка пишется в UShipOxygenSubsystem::SetBreachDrain и заменяет прежний расход модуля,
  * поэтому в одном отсеке рассчитана одна пробоина.
  * Наследник в Blueprint задаёт меш, материал и эффект утечки.
  */

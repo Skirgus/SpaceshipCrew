@@ -222,11 +222,6 @@ void AEquippableItem::ConfigureAsWorldPickup()
 	DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
 	bIsWorldPickup = true;
 	SetActorEnableCollision(true);
-	if (DisplayMesh)
-	{
-		DisplayMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-		DisplayMesh->SetCollisionProfileName(TEXT("PhysicsActor"));
-	}
 	if (InteractionVolume)
 	{
 		InteractionVolume->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
@@ -247,8 +242,15 @@ void AEquippableItem::EnableWorldPhysics()
 	}
 	DisplayMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	DisplayMesh->SetCollisionProfileName(TEXT("PhysicsActor"));
+	// Capsule push / CharacterMovement physics interaction must not kick tools through walls.
+	DisplayMesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
 	DisplayMesh->SetSimulatePhysics(true);
 	DisplayMesh->SetEnableGravity(true);
+	DisplayMesh->SetMassOverrideInKg(NAME_None, 12.0f, true);
+	DisplayMesh->SetLinearDamping(3.5f);
+	DisplayMesh->SetAngularDamping(5.0f);
+	DisplayMesh->SetAllUseCCD(true);
+	DisplayMesh->SetPhysicsMaxAngularVelocityInDegrees(720.0f);
 	DisplayMesh->WakeRigidBody();
 }
 
@@ -531,6 +533,43 @@ void AEquippableItem::ConfigureAsHeldRepairTool(const float TraceDistance)
 	RepairCooldownSeconds = 6.25f;
 	bAimsOnSecondaryHold = true;
 	bSupportsSecondaryAction = true;
+}
+
+bool AEquippableItem::TraceFromPawnView(APawn* User, const float Distance, FHitResult& OutHit) const
+{
+	OutHit = FHitResult();
+	if (!User || Distance <= 0.0f)
+	{
+		return false;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return false;
+	}
+
+	FVector ViewLocation = User->GetPawnViewLocation();
+	FVector ViewForward = User->GetControlRotation().Vector();
+	if (APlayerController* PC = Cast<APlayerController>(User->GetController()))
+	{
+		FRotator ViewRotation;
+		PC->GetPlayerViewPoint(ViewLocation, ViewRotation);
+		ViewForward = ViewRotation.Vector();
+	}
+
+	const float ReachPastPawn = FVector::Dist(ViewLocation, User->GetPawnViewLocation()) + Distance;
+	const FVector TraceEnd = ViewLocation + ViewForward * ReachPastPawn;
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(EquippableUseTrace), false, User);
+	Params.AddIgnoredActor(this);
+	Params.AddIgnoredActor(User);
+	return World->LineTraceSingleByChannel(OutHit, ViewLocation, TraceEnd, ECC_Visibility, Params);
+}
+
+void AEquippableItem::UpdateUseAim(APawn* User)
+{
+	(void)User;
 }
 
 void AEquippableItem::SetRepairAiming(APawn* User, const bool bAiming, const bool bPrimaryActive)

@@ -110,7 +110,7 @@ void AModuleDamage::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		{
 			if (!ModuleInstanceId.IsNone())
 			{
-				Oxygen->SetExtraDrain(ModuleInstanceId, 0.0f);
+				Oxygen->SetBreachDrain(ModuleInstanceId, 0.0f);
 			}
 		}
 	}
@@ -289,8 +289,9 @@ void AModuleDamage::RespawnStreak(const int32 Index)
 
 void AModuleDamage::UpdateAirflow(const float DeltaSeconds)
 {
-	const float Open = GetOpenness();
-	const bool bShow = bAirflowMaterialReady && Open > 0.02f;
+	// Пока ступень не ноль, поток виден. Порог по открытости гасил его
+	// на последней доле уровня, и пластина выглядела уже заделанной.
+	const bool bShow = bAirflowMaterialReady && Severity > 0;
 	for (int32 Index = 0; Index < AirStreaks.Num(); ++Index)
 	{
 		UStaticMeshComponent* Streak = AirStreaks[Index];
@@ -327,7 +328,10 @@ void AModuleDamage::UpdateAirflow(const float DeltaSeconds)
 void AModuleDamage::ApplySeverityVisual()
 {
 	const float Open = GetOpenness();
-	const bool bVisible = Open > 0.02f;
+	// Ступень 1 при прогрессе 0.9 уже даёт открытость 0.02. Если спрятать
+	// пластину и выключить объём раньше нуля, луч не добирает уровень,
+	// а шаг сценария ждёт ступень 0.
+	const bool bVisible = Severity > 0;
 	if (BreachMID)
 	{
 		BreachMID->SetScalarParameterValue(TEXT("DamageSeverity"), Open * 5.0f);
@@ -381,6 +385,6 @@ void AModuleDamage::PublishLeak() const
 
 	if (UShipOxygenSubsystem* Oxygen = World->GetSubsystem<UShipOxygenSubsystem>())
 	{
-		Oxygen->SetExtraDrain(ModuleInstanceId, GetLeakRatePerSecond());
+		Oxygen->SetBreachDrain(ModuleInstanceId, GetLeakRatePerSecond());
 	}
 }
