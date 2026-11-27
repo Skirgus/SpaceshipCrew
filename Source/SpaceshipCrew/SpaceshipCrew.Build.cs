@@ -14,7 +14,9 @@ public class SpaceshipCrew : ModuleRules
 			Path.Combine(ModuleDirectory, "Menu"),
 			Path.Combine(ModuleDirectory, "UI"),
 			Path.Combine(ModuleDirectory, "ShipModule"),
-			Path.Combine(ModuleDirectory, "ShipBuilder")
+			Path.Combine(ModuleDirectory, "ShipBuilder"),
+			Path.Combine(ModuleDirectory, "Crew"),
+			Path.Combine(ModuleDirectory, "Scenario")
 		});
 
 		PublicDependencyModuleNames.AddRange(new string[]
@@ -23,13 +25,15 @@ public class SpaceshipCrew : ModuleRules
 			"CoreUObject",
 			"Engine",
 			"InputCore",
+			"EnhancedInput",
 			"UMG",
 			"Slate",
 			"SlateCore",
 			"ApplicationCore",
 			"AssetRegistry",
 			"Json",
-			"JsonUtilities"
+			"JsonUtilities",
+			"Niagara"
 		});
 
 		if (Target.Type == TargetType.Editor)

@@ -75,6 +75,7 @@ Reference: `tools/blender/generate_bridge_module.py`, `Content/Python/author_bri
 | Floor / ceiling | Floor mesh ~**16 cm** thick, local-centered; Rel `(0,0,-192)` → walkable top ≈ **−184** (matches `FloorTopLocalZ` in TrainingGameMode). Ceiling `(0,0,191)`. Thin 4 cm floors cause step/collision issues vs corridor `SM_Floor_400`. |
 | Walls 1×1 | Left `(0,-390,0)` yaw 0; Right `(0,390,0)` yaw 180; Front `(391,0,0)` yaw 180; Back `(-391,0,0)` yaw 0. |
 | Wider cells | Scale offsets with half-extent (`±(CellX*300−10)` on X, `±(CellY*300−10)` on Y). Socket OpeningMesh sits on the **socket face**, not module center. |
+| Wiring run | Horizontal along the wall, **one** module-local Z for every module: `ShipWiringRun::CenterLocalZ` (**+120**), 44 cm above the standard door top (+76). Actor +X along the wall, −Y into the room. Do not drop cables across a door leaf. Do not route this line across the airlock stern hatch (its top is +176). |
 
 ### Blender export (required pattern)
 

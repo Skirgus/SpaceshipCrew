@@ -1,0 +1,37 @@
+{
+	"SM_Reactor_Floor": [
+		0.0,
+		0.0,
+		-192.0
+	],
+	"SM_Reactor_Ceiling": [
+		0.0,
+		0.0,
+		189.0
+	],
+	"SM_Reactor_Shell_Left": [
+		0.0,
+		-390.0,
+		0.0
+	],
+	"SM_Reactor_Wall_Right": [
+		0.0,
+		390.0,
+		0.0
+	],
+	"SM_Reactor_Shell_Front": [
+		391.0,
+		0.0,
+		0.0
+	],
+	"SM_Reactor_Shell_Back": [
+		-391.0,
+		0.0,
+		0.0
+	],
+	"SM_Reactor_Machine": [
+		30.0,
+		-221.0,
+		-59.5
+	]
+}

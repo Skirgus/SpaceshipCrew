@@ -120,16 +120,23 @@ def make_tr(location=(0.0, 0.0, 0.0), yaw_deg=0.0, pitch_deg=0.0):
 	return tr
 
 
-def make_part(mesh, location=(0.0, 0.0, 0.0), yaw_deg=0.0, wall_socket=None, opening_mesh=None, pitch_deg=0.0):
+def make_part(mesh, location=(0.0, 0.0, 0.0), yaw_deg=0.0, wall_socket=None, opening_mesh=None, pitch_deg=0.0, door_class=None):
 	part = unreal.ShipModuleVisualPart()
 	if mesh:
 		part.set_editor_property("mesh", mesh)
 	part.set_editor_property("relative_transform", make_tr(location, yaw_deg, pitch_deg))
 	if wall_socket:
 		part.set_editor_property("wall_socket_name", unreal.Name(wall_socket))
-		part.set_editor_property("opening_kind", unreal.ShipModuleWallOpeningKind.PASSAGE)
+		kind = (
+			unreal.ShipModuleWallOpeningKind.SLIDING_DOOR
+			if door_class
+			else unreal.ShipModuleWallOpeningKind.PASSAGE
+		)
+		part.set_editor_property("opening_kind", kind)
 		if opening_mesh:
 			part.set_editor_property("opening_mesh", opening_mesh)
+		if door_class:
+			part.set_editor_property("opening_actor_class", door_class)
 		part.set_editor_property("airtight_when_closed", True)
 		part.set_editor_property("affects_oxygen_volume", True)
 	return part
@@ -403,6 +410,12 @@ def main():
 
 		door_fb = unreal.EditorAssetLibrary.load_asset(CORRIDOR_DOOR_FB)
 		solid_fb = unreal.EditorAssetLibrary.load_asset(CORRIDOR_SOLID_FB)
+		sliding_door = None
+		sliding_path = "/Game/Blueprints/Doors/BP_SlidingDoor"
+		if unreal.EditorAssetLibrary.does_asset_exist(sliding_path):
+			sliding_door = unreal.EditorAssetLibrary.load_blueprint_class(sliding_path)
+		else:
+			unreal.log_warning("BP_SlidingDoor missing; bridge back stays without a door class")
 		if not door_fb or not solid_fb:
 			raise RuntimeError("corridor panels missing")
 
@@ -414,7 +427,7 @@ def main():
 
 		parts = []
 		# Dock face — corridor FB (aligns with neighbors)
-		parts.append(make_part(solid_fb, (BACK_X, 0.0, 0.0), 0.0, "Back_X0_Y0_Z0", door_fb))
+		parts.append(make_part(solid_fb, (BACK_X, 0.0, 0.0), 0.0, "Back_X0_Y0_Z0", door_fb, 0.0, sliding_door))
 		# Hull, tapered floor (inside walls), canopy, thrusters — no full-width corridor floors
 		for n in BRIDGE_MESHES:
 			parts.append(make_part(meshes.get(n), loc_of(n), pitch_deg=pitch_of(n)))
